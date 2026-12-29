@@ -845,6 +845,7 @@
                                                 <div class="inline-flex border border-gray-700 rounded overflow-hidden">
                                                     <button type="button" id="btn-pur-monthly-grid" onclick="setPurchaseMonthlyView('grid')" class="px-2 py-0.5 text-[10px] font-semibold bg-brand-600 text-white transition">Grid</button>
                                                     <button type="button" id="btn-pur-monthly-chart" onclick="setPurchaseMonthlyView('chart')" class="px-2 py-0.5 text-[10px] font-semibold text-gray-400 hover:text-white transition">Trend Chart</button>
+                                                    <button type="button" id="btn-pur-monthly-analytics" onclick="setPurchaseMonthlyView('analytics')" class="px-2 py-0.5 text-[10px] font-semibold text-gray-400 hover:text-white transition">Merchants &amp; Tags</button>
                                                 </div>
                                                 <select id="purchase-year-select" onchange="renderPurchaseTotals(); renderPurchases(); if(typeof renderPurchasesGallery==='function' && !document.getElementById('bb-purchases-gallery')?.classList.contains('hidden')) renderPurchasesGallery();" class="bg-gray-800 border border-gray-600 rounded px-2 py-0.5 text-xs text-gray-300 outline-none focus:border-brand-500 cursor-pointer"></select>
                                             </div>
@@ -857,6 +858,22 @@
                                             </div>
                                             <div class="h-48 relative w-full">
                                                 <canvas id="purchase-trend-canvas"></canvas>
+                                            </div>
+                                        </div>
+                                        <div id="purchase-analytics-wrap" class="hidden space-y-2.5">
+                                            <div class="flex items-center justify-between text-[10px] text-gray-400">
+                                                <span>Click any merchant or #tag to filter purchases</span>
+                                                <span id="purchase-analytics-period" class="font-mono text-brand-300"></span>
+                                            </div>
+                                            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                                <div class="bg-gray-900/70 border border-gray-700/60 rounded p-2.5 space-y-2">
+                                                    <div class="text-[10px] font-bold uppercase tracking-wider text-gray-300 border-b border-gray-800 pb-1">Top Merchants</div>
+                                                    <div id="purchase-top-merchants" class="space-y-1.5 max-h-52 overflow-y-auto pr-1"></div>
+                                                </div>
+                                                <div class="bg-gray-900/70 border border-gray-700/60 rounded p-2.5 space-y-2">
+                                                    <div class="text-[10px] font-bold uppercase tracking-wider text-gray-300 border-b border-gray-800 pb-1">Totals by #Tag</div>
+                                                    <div id="purchase-tag-totals" class="space-y-1.5 max-h-52 overflow-y-auto pr-1"></div>
+                                                </div>
                                             </div>
                                         </div>
 
@@ -1079,7 +1096,7 @@
                                 <div id="bb-update-status-box" class="mb-5 flex flex-wrap items-center justify-between gap-3 text-[11px] bg-gray-900/70 border border-gray-700/70 rounded-lg px-3.5 py-2.5">
                                     <div class="flex flex-wrap items-center gap-2.5 min-w-0">
                                         <span id="bb-update-status-dot" class="w-2 h-2 rounded-full bg-gray-500 shrink-0"></span>
-                                        <span id="bb-app-version-label" class="text-[11px] font-mono font-bold text-brand-300 bg-brand-500/10 border border-brand-500/25 px-1.5 py-0.5 rounded shrink-0">v0.6.2</span>
+                                        <span id="bb-app-version-label" class="text-[11px] font-mono font-bold text-brand-300 bg-brand-500/10 border border-brand-500/25 px-1.5 py-0.5 rounded shrink-0">v0.6.3</span>
                                         <span id="bb-update-status-text" class="font-mono text-gray-300 truncate">Checking update status...</span>
                                         <span id="bb-update-checked-at" class="text-[10px] font-mono text-gray-500 shrink-0"></span>
                                     </div>

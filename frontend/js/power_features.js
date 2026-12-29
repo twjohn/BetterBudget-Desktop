@@ -3020,17 +3020,178 @@
     window.setPurchaseMonthlyView = function (mode) {
         const gridEl = document.getElementById('purchase-monthly-grid');
         const chartWrap = document.getElementById('purchase-trend-chart-wrap');
+        const analyticsWrap = document.getElementById('purchase-analytics-wrap');
         const btnGrid = document.getElementById('btn-pur-monthly-grid');
         const btnChart = document.getElementById('btn-pur-monthly-chart');
+        const btnAnalytics = document.getElementById('btn-pur-monthly-analytics');
         if (!gridEl || !chartWrap) return;
+        const isGrid = mode === 'grid';
         const isChart = mode === 'chart';
-        gridEl.classList.toggle('hidden', isChart);
+        const isAnalytics = mode === 'analytics';
+        gridEl.classList.toggle('hidden', !isGrid);
         chartWrap.classList.toggle('hidden', !isChart);
-        if (btnGrid) btnGrid.className = `px-2 py-0.5 text-[10px] font-semibold transition ${!isChart ? 'bg-brand-600 text-white' : 'text-gray-400 hover:text-white'}`;
+        if (analyticsWrap) analyticsWrap.classList.toggle('hidden', !isAnalytics);
+        if (btnGrid) btnGrid.className = `px-2 py-0.5 text-[10px] font-semibold transition ${isGrid ? 'bg-brand-600 text-white' : 'text-gray-400 hover:text-white'}`;
         if (btnChart) btnChart.className = `px-2 py-0.5 text-[10px] font-semibold transition ${isChart ? 'bg-brand-600 text-white' : 'text-gray-400 hover:text-white'}`;
-        if (isChart) {
-            const yr = document.getElementById('purchase-year-select')?.value || String(new Date().getFullYear());
-            window.renderPurchaseTrendChart(yr);
+        if (btnAnalytics) btnAnalytics.className = `px-2 py-0.5 text-[10px] font-semibold transition ${isAnalytics ? 'bg-brand-600 text-white' : 'text-gray-400 hover:text-white'}`;
+        const yr = document.getElementById('purchase-year-select')?.value || String(new Date().getFullYear());
+        const mo = document.getElementById('purchase-cat-month-select')?.value || 'all';
+        if (isChart) window.renderPurchaseTrendChart(yr);
+        if (isAnalytics) window.renderPurchaseAnalytics(yr, mo);
+    };
+
+    function canonicalMerchantLabel(rawName) {
+        const s = String(rawName || '').trim();
+        if (!s) return { label: 'Untitled', filterKey: '' };
+        const lower = s.toLowerCase();
+        const known = [
+            ['amazon', 'Amazon'],
+            ['amzn', 'Amazon'],
+            ['paypal', 'PayPal'],
+            ['doordash', 'DoorDash'],
+            ['uber eats', 'Uber Eats'],
+            ['ubereats', 'Uber Eats'],
+            ['steam', 'Steam'],
+            ['walmart', 'Walmart'],
+            ['target', 'Target'],
+            ['costco', 'Costco'],
+            ['apple.com', 'Apple'],
+            ['spotify', 'Spotify'],
+            ['netflix', 'Netflix'],
+            ['starbucks', 'Starbucks'],
+            ['chick-fil-a', 'Chick-fil-A'],
+            ['mcdonald', "McDonald's"],
+            ['best buy', 'Best Buy'],
+            ['home depot', 'Home Depot'],
+            ['lowe', "Lowe's"]
+        ];
+        for (const [needle, pretty] of known) {
+            if (lower.includes(needle)) return { label: pretty, filterKey: needle };
+        }
+        // Strip trailing transaction codes / numbers / asterisks for cleaner grouping
+        const cleaned = s
+            .replace(/\*[A-Za-z0-9]+/g, '')
+            .replace(/#\d+/g, '')
+            .replace(/\s+\d{4,}$/g, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+        const words = cleaned.split(' ').slice(0, 3).join(' ');
+        const label = words || s;
+        return { label, filterKey: label.toLowerCase() };
+    }
+
+    window.filterPurchaseByAnalytics = function (query) {
+        const inp = document.getElementById('purchase-search');
+        if (!inp) return;
+        const nextVal = inp.value.trim().toLowerCase() === String(query || '').toLowerCase() ? '' : query;
+        inp.value = nextVal;
+        if (typeof handlePurchaseSearch === 'function') handlePurchaseSearch(nextVal);
+    };
+
+    window.renderPurchaseAnalytics = function (year, month) {
+        const wrap = document.getElementById('purchase-analytics-wrap');
+        const merchEl = document.getElementById('purchase-top-merchants');
+        const tagEl = document.getElementById('purchase-tag-totals');
+        const periodEl = document.getElementById('purchase-analytics-period');
+        if (!wrap || !merchEl || !tagEl || wrap.classList.contains('hidden')) return;
+
+        const y = String(year || document.getElementById('purchase-year-select')?.value || new Date().getFullYear());
+        const m = String(month || document.getElementById('purchase-cat-month-select')?.value || 'all');
+        const prefix = m !== 'all' ? `${y}-${m}` : y;
+        if (periodEl) {
+            const mLabel = m !== 'all' ? `${MONTHS[parseInt(m, 10) - 1] || m} ${y}` : `${y} (Full Year)`;
+            periodEl.textContent = mLabel;
+        }
+
+        const list = (typeof purchasesData !== 'undefined' ? purchasesData : [])
+            .filter(p => p && p.orderDate && String(p.orderDate).startsWith(prefix));
+
+        const grandTotal = list.reduce((s, p) => s + (parseFloat(p.purchasePrice) || 0), 0);
+
+        // 1. Top Merchants
+        const merchMap = new Map();
+        list.forEach(p => {
+            const { label, filterKey } = canonicalMerchantLabel(p.name);
+            const mapKey = label.toLowerCase();
+            if (!merchMap.has(mapKey)) merchMap.set(mapKey, { label, filterKey, count: 0, total: 0 });
+            const entry = merchMap.get(mapKey);
+            entry.count++;
+            entry.total += parseFloat(p.purchasePrice) || 0;
+        });
+        const topMerch = [...merchMap.values()].sort((a, b) => b.total - a.total).slice(0, 15);
+        if (topMerch.length === 0) {
+            merchEl.innerHTML = `<div class="text-[11px] text-gray-500 py-4 text-center">No purchases in this period.</div>`;
+        } else {
+            const maxM = topMerch[0].total || 1;
+            merchEl.innerHTML = topMerch.map(item => {
+                const pctBar = Math.max(4, Math.round((item.total / maxM) * 100));
+                const pctShare = grandTotal > 0 ? ((item.total / grandTotal) * 100).toFixed(1) : '0.0';
+                const jsKey = String(item.filterKey || item.label).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                return `
+                    <button type="button" onclick="filterPurchaseByAnalytics('${jsKey}')" class="w-full text-left group hover:bg-gray-800/70 rounded px-1.5 py-1 transition">
+                        <div class="flex items-center justify-between gap-2 text-[11px]">
+                            <span class="text-gray-200 group-hover:text-brand-300 font-medium truncate">${escapeHtml(item.label)} <span class="text-[10px] text-gray-500 font-normal">(${item.count})</span></span>
+                            <span class="font-mono text-teal-400 shrink-0">${fmt(item.total)} <span class="text-[10px] text-gray-500">${pctShare}%</span></span>
+                        </div>
+                        <div class="w-full h-1 bg-gray-950 rounded-full overflow-hidden mt-1">
+                            <div class="h-full bg-teal-400/80" style="width:${pctBar}%"></div>
+                        </div>
+                    </button>
+                `;
+            }).join('');
+        }
+
+        // 2. Totals by #Tag
+        const tagMap = new Map();
+        let untaggedCount = 0;
+        let untaggedTotal = 0;
+        list.forEach(p => {
+            const price = parseFloat(p.purchasePrice) || 0;
+            const tags = Array.isArray(p.tags) ? p.tags.filter(Boolean) : [];
+            if (tags.length === 0) {
+                untaggedCount++;
+                untaggedTotal += price;
+            } else {
+                tags.forEach(t => {
+                    const key = String(t).toLowerCase();
+                    if (!tagMap.has(key)) tagMap.set(key, { tag: t, count: 0, total: 0 });
+                    const entry = tagMap.get(key);
+                    entry.count++;
+                    entry.total += price;
+                });
+            }
+        });
+        const sortedTags = [...tagMap.values()].sort((a, b) => b.total - a.total);
+        if (sortedTags.length === 0 && untaggedCount === 0) {
+            tagEl.innerHTML = `<div class="text-[11px] text-gray-500 py-4 text-center">No tagged purchases in this period.</div>`;
+        } else {
+            const maxT = Math.max(sortedTags[0]?.total || 0, untaggedTotal, 1);
+            let html = sortedTags.map(item => {
+                const pctBar = Math.max(4, Math.round((item.total / maxT) * 100));
+                const pctShare = grandTotal > 0 ? ((item.total / grandTotal) * 100).toFixed(1) : '0.0';
+                const jsTag = String(item.tag).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                return `
+                    <button type="button" onclick="filterPurchaseByAnalytics('${jsTag}')" class="w-full text-left group hover:bg-gray-800/70 rounded px-1.5 py-1 transition">
+                        <div class="flex items-center justify-between gap-2 text-[11px]">
+                            <span class="font-mono text-brand-300 group-hover:text-white truncate">${escapeHtml(item.tag)} <span class="text-[10px] text-gray-500 font-sans">(${item.count})</span></span>
+                            <span class="font-mono text-gray-200 shrink-0">${fmt(item.total)} <span class="text-[10px] text-gray-500">${pctShare}%</span></span>
+                        </div>
+                        <div class="w-full h-1 bg-gray-950 rounded-full overflow-hidden mt-1">
+                            <div class="h-full bg-brand-400/80" style="width:${pctBar}%"></div>
+                        </div>
+                    </button>
+                `;
+            }).join('');
+            if (untaggedCount > 0) {
+                const pctShare = grandTotal > 0 ? ((untaggedTotal / grandTotal) * 100).toFixed(1) : '0.0';
+                html += `
+                    <div class="px-1.5 pt-1.5 mt-1 border-t border-gray-800 flex items-center justify-between text-[10px] text-gray-500">
+                        <span>Untagged (${untaggedCount})</span>
+                        <span class="font-mono">${fmt(untaggedTotal)} (${pctShare}%)</span>
+                    </div>
+                `;
+            }
+            tagEl.innerHTML = html;
         }
     };
 

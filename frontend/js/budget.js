@@ -555,6 +555,9 @@ function renderPurchaseTotals() {
     if (typeof renderPurchaseTrendChart === 'function') {
         renderPurchaseTrendChart(selectedYear);
     }
+    if (typeof renderPurchaseAnalytics === 'function') {
+        renderPurchaseAnalytics(selectedYear, selectedMonth);
+    }
 }
 
 function selectPurchaseMonth(mm) {
