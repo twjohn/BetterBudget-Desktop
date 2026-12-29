@@ -571,9 +571,34 @@ function selectPurchaseMonth(mm) {
     }
 }
 
+function captureScrollState() {
+    const ids = ['input-container', 'main-content-area', 'overview-content-wrapper'];
+    const list = [];
+    ids.forEach(id => {
+        const el = document.getElementById(id);
+        if (el && el.scrollTop > 0) list.push({ el, top: el.scrollTop });
+    });
+    return { list, winY: window.scrollY || 0 };
+}
+
+function restoreScrollState(saved) {
+    if (!saved) return;
+    const apply = () => {
+        saved.list.forEach(item => {
+            if (item.el) item.el.scrollTop = item.top;
+        });
+        if (saved.winY > 0) window.scrollTo(0, saved.winY);
+    };
+    apply();
+    if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(apply);
+    }
+}
+
 function renderPurchases() {
     const container = document.getElementById('purchases-list');
     if(!container) return;
+    const savedScroll = captureScrollState();
     container.innerHTML = '';
 
     const sortMode = document.getElementById('purchase-sort-select') ? document.getElementById('purchase-sort-select').value : 'default';
@@ -741,6 +766,7 @@ function renderPurchases() {
         container.appendChild(row);
     });
     toggleBackgroundLocks(isBackgroundProcessActive);
+    restoreScrollState(savedScroll);
 }
 
 function addPurchase() {
@@ -1462,6 +1488,7 @@ function createAssetItemHtml(asset, isSubcategory = false, isTradingCard = false
 function renderPhysicalAssets() {
     const container = document.getElementById('physical-assets-list');
     if (!container) return;
+    const savedScroll = captureScrollState();
     container.innerHTML = '';
 
     const fmt = (num) => `$${num.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
@@ -1670,6 +1697,7 @@ function renderPhysicalAssets() {
         container.appendChild(catDiv);
     });
     toggleBackgroundLocks(isBackgroundProcessActive);
+    restoreScrollState(savedScroll);
 }
 function updateTradingCardData(itemId, field, val) {
     for (const cat of physicalAssetsData) {
@@ -2275,6 +2303,7 @@ function deleteAccount(id) {
 }
 
 function renderLists() {
+    const savedScroll = captureScrollState();
     ['needs', 'wants', 'debts', 'yearly'].forEach(category => {
         const container = document.getElementById(`${category}-list`);
         if(!container) return;
@@ -2327,6 +2356,7 @@ function renderLists() {
         });
     });
     toggleBackgroundLocks(isBackgroundProcessActive);
+    restoreScrollState(savedScroll);
 }
 
 function updateItem(category, id, field, value) {
