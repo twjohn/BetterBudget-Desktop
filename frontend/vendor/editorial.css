@@ -733,6 +733,12 @@ html, body {
     white-space: nowrap;
 }
 
+@container overviewcol (max-width: 960px) {
+    .bb-bs-strip {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    }
+}
+
 @container overviewcol (max-width: 580px) {
     .bb-ledger-grid {
         grid-template-columns: minmax(0, 1fr) !important;
