@@ -2291,32 +2291,34 @@ function renderLists() {
             const row = document.createElement('div');
             row.className = 'flex flex-col group bg-gray-900/40 rounded p-1 border border-transparent hover:border-gray-700/50';
             row.innerHTML = `
-                <div class="flex items-center space-x-1">
-                    <button onclick="deleteItem('${category}', '${item.id}')" class="delete-action-btn text-gray-600 hover:text-red-400 opacity-75 lg:opacity-0 group-hover:opacity-100 transition px-0.5 flex-shrink-0" title="Delete">
-                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
-                    </button>
-                    <button type="button" onclick="duplicateExpenseItem('${category}', '${item.id}')" class="text-gray-600 hover:text-brand-300 opacity-75 lg:opacity-0 group-hover:opacity-100 transition px-0.5 flex-shrink-0" title="Duplicate">
-                        <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
-                    </button>
-                    <button type="button" onclick="openTagPrompt('expense', '${item.id}', '${category}')" class="text-[10px] font-mono text-gray-600 hover:text-brand-300 opacity-75 lg:opacity-0 group-hover:opacity-100 transition px-0.5 flex-shrink-0" title="Add #tag">#</button>
+                <div class="flex items-center gap-1 min-w-0">
+                    <div class="flex items-center gap-0.5 flex-shrink-0">
+                        <button onclick="deleteItem('${category}', '${item.id}')" class="delete-action-btn text-gray-600 hover:text-red-400 opacity-75 lg:opacity-0 group-hover:opacity-100 transition p-0.5 flex-shrink-0" title="Delete">
+                            <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                        </button>
+                        <button type="button" onclick="duplicateExpenseItem('${category}', '${item.id}')" class="text-gray-600 hover:text-brand-300 opacity-75 lg:opacity-0 group-hover:opacity-100 transition p-0.5 flex-shrink-0" title="Duplicate">
+                            <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
+                        </button>
+                        <button type="button" onclick="openTagPrompt('expense', '${item.id}', '${category}')" class="text-[10px] font-mono text-gray-600 hover:text-brand-300 opacity-75 lg:opacity-0 group-hover:opacity-100 transition px-0.5 flex-shrink-0" title="Add #tag">#</button>
+                    </div>
 
-                    <input type="text" value="${escapeHtml(item.name)}"
+                    <input type="text" value="${escapeHtml(item.name)}" title="${escapeHtml(item.name)}"
                         oninput="updateItem('${category}', '${item.id}', 'name', this.value)"
-                        class="w-full bg-transparent border-none rounded px-1 text-xs text-gray-300 outline-none placeholder-gray-600" placeholder="Item">
+                        class="flex-1 min-w-[90px] bg-transparent border-none rounded px-1 text-xs text-gray-200 outline-none placeholder-gray-600" placeholder="Item">
 
                     ${category === 'yearly'
-                        ? `<select onchange="updateItem('${category}', '${item.id}', 'renewalMonth', this.value)" class="bg-transparent text-[10px] text-gray-500 hover:text-gray-200 outline-none cursor-pointer flex-shrink-0 w-12" title="Renewal Month">
+                        ? `<select onchange="updateItem('${category}', '${item.id}', 'renewalMonth', this.value)" class="bg-transparent text-[10px] text-gray-500 hover:text-gray-200 outline-none cursor-pointer flex-shrink-0 w-11" title="Renewal Month">
                             <option value="">Mo</option>
                             ${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'].map((m, idx) => `<option value="${idx+1}" ${Number(item.renewalMonth) === idx+1 ? 'selected' : ''}>${m}</option>`).join('')}
                            </select>`
-                        : `<input type="number" min="1" max="31" value="${item.dueDay || ''}" onchange="updateItem('${category}', '${item.id}', 'dueDay', this.value)" class="w-9 bg-transparent text-[10px] text-center text-gray-500 hover:text-gray-200 font-mono outline-none flex-shrink-0" placeholder="Day" title="Monthly Due Day (1-31)">`
+                        : `<input type="number" min="1" max="31" value="${item.dueDay || ''}" onchange="updateItem('${category}', '${item.id}', 'dueDay', this.value)" class="w-8 bg-transparent text-[10px] text-center text-gray-500 hover:text-gray-200 font-mono outline-none flex-shrink-0" placeholder="Day" title="Monthly Due Day (1-31)">`
                     }
 
-                    <div class="relative w-24 flex-shrink-0">
+                    <div class="relative w-20 flex-shrink-0">
                         <span class="absolute left-1.5 top-0.5 text-gray-500 text-xs">$</span>
                         <input type="number" step="0.01" value="${item.amount}"
                             oninput="updateItem('${category}', '${item.id}', 'amount', this.value)"
-                            class="w-full bg-gray-800 border border-transparent focus:border-brand-500 rounded py-0.5 pl-4 pr-1.5 text-xs text-right text-gray-300 outline-none" placeholder="0">
+                            class="w-full bg-gray-800 border border-transparent focus:border-brand-500 rounded py-0.5 pl-4 pr-1 text-xs text-right text-gray-300 outline-none" placeholder="0">
                     </div>
                 </div>
                 ${hasTags ? `<div class="flex flex-wrap items-center gap-1 pl-6 pt-1">${renderItemTagsHtml(item.tags, 'expense', item.id, category, false)}</div>` : ''}

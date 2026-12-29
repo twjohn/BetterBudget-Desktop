@@ -671,11 +671,11 @@ html, body {
 
 /* Monthly Expenses (Needs / Wants / Debts) & One-Time Yearly Expenses */
 .bb-expenses-cols {
-    grid-template-columns: repeat(auto-fit, minmax(235px, 1fr)) !important;
+    grid-template-columns: repeat(auto-fit, minmax(275px, 1fr)) !important;
 }
 
 #yearly-list {
-    grid-template-columns: repeat(auto-fill, minmax(225px, 1fr)) !important;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)) !important;
 }
 
 #needs-list > div,
