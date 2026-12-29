@@ -1,0 +1,37 @@
+# Rust / Tauri build artifacts
+/src-tauri/target/
+**/target/
+
+# Machine-local Cargo linker config
+src-tauri/.cargo/config.toml
+
+# Local user data & secrets (never commit!)
+data/
+snapshots/
+asset_images_*/
+*.bak
+*.pre-restore-bak
+*.pdf
+*.csv
+*.zip
+*.env
+*.key
+*.pem
+budget_config*.json
+pdf_templates.json
+app_settings.json
+window_state.json
+drive_manifest_*.json
+auth.json
+credentials*.json
+client_secret*.json
+token*.json
+service_account*.json
+photo_drop_settings.json
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.lnk
+.vscode/
+.idea/

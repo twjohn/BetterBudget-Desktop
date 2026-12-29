@@ -1,0 +1,43 @@
+[package]
+name = "betterbudget-tauri"
+version = "0.6.2"
+edition = "2021"
+description = "BetterBudget native Tauri v2 desktop application"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rust_decimal = { version = "1", features = ["serde", "serde-float"] }
+rust_decimal_macros = "1"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4"] }
+directories = "6"
+thiserror = "2"
+urlencoding = "2"
+csv = "1"
+zip = "2"
+rust_xlsxwriter = "0.84"
+rfd = "0.15"
+argon2 = "0.5"
+sha2 = "0.10"
+totp-rs = { version = "5", features = ["gen_secret"] }
+qrcode = "0.14"
+keyring = { version = "3", features = ["windows-native"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "multipart", "rustls-tls"] }
+open = "5"
+url = "2"
+base64 = "0.22"
+rand = "0.8"
+pdf-extract = "0.7"
+regex = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

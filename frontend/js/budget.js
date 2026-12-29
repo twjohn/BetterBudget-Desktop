@@ -1,0 +1,3122 @@
+// --- CONFIG PROFILES CLIENT LOGIC ---
+
+async function checkDriveStatus() {
+    try {
+        const res = await apiFetch('/api/drive/status');
+        const data = await res.json();
+
+        const unauthView = document.getElementById('drive-unauth-view');
+        const authView = document.getElementById('drive-auth-view');
+
+        if (data.authenticated) {
+            unauthView.classList.add('hidden');
+            authView.classList.remove('hidden');
+        } else {
+            unauthView.classList.remove('hidden');
+            authView.classList.add('hidden');
+        }
+
+        if (window.location.search.includes('drive_auth=success')) {
+            window.history.replaceState({}, document.title, window.location.pathname);
+            setSyncStatus("Google Drive Connected!", false);
+        }
+    } catch (e) {
+        console.error("Failed to check drive status", e);
+    }
+}
+
+// --- DYNAMIC TAX YEAR MANAGEMENT ---
+function getAvailableTaxYears() {
+    const currentCalYear = new Date().getFullYear();
+    const yearsSet = new Set([
+        (currentCalYear - 1).toString(),
+        currentCalYear.toString(),
+        (currentCalYear + 1).toString()
+    ]);
+
+    iraLumpSumsData.forEach(item => {
+        if (item.taxYear) yearsSet.add(item.taxYear.toString());
+    });
+
+    if (ACTIVE_TAX_YEAR) {
+        yearsSet.add(ACTIVE_TAX_YEAR.toString());
+    }
+
+    return Array.from(yearsSet).sort((a, b) => parseInt(b) - parseInt(a));
+}
+
+function populateActiveTaxYearDropdown() {
+    const select = document.getElementById('active-tax-year');
+    if (!select) return;
+
+    const availableYears = getAvailableTaxYears();
+    const prevSelected = select.value || ACTIVE_TAX_YEAR || new Date().getFullYear().toString();
+
+    select.innerHTML = '';
+    availableYears.forEach(year => {
+        const opt = document.createElement('option');
+        opt.value = year;
+        opt.textContent = year;
+        if (year === prevSelected) opt.selected = true;
+        select.appendChild(opt);
+    });
+
+    ACTIVE_TAX_YEAR = select.value;
+}
+
+function changeTaxYear() {
+    ACTIVE_TAX_YEAR = document.getElementById('active-tax-year').value;
+
+    const currentLimits = limitsData[ACTIVE_TAX_YEAR] || { '401k': 24500, 'ira': 7500 };
+    document.getElementById('limit-401k').value = currentLimits['401k'];
+    document.getElementById('limit-ira').value = currentLimits.ira;
+
+    renderIraLumpSums();
+    calculateAndUpdateUI();
+}
+
+// --- IDLE AUTO-LOCK STATE ---
+let autoLockMinutes = 0;
+let idleTimeout = null;
+
+function resetIdleTimer() {
+    if (idleTimeout) clearTimeout(idleTimeout);
+
+    // Don't auto-lock if we are already logged out/on auth screen
+    const authOverlay = document.getElementById('auth-overlay');
+    const isAuthVisible = authOverlay && !authOverlay.classList.contains('hidden');
+
+    if (autoLockMinutes > 0 && !isAuthVisible) {
+        idleTimeout = setTimeout(() => {
+            // Prevent locking if the app is actively doing a background upload/sync task
+            if (!isBackgroundProcessActive && !isUiGloballyLocked) {
+                console.log("Inactivity limit reached. Auto-locking...");
+                logoutApp();
+            } else {
+                resetIdleTimer(); // Restart the timer if currently busy
+            }
+        }, autoLockMinutes * 60 * 1000);
+    }
+}
+
+function setAutoLockTimer(minutes) {
+    autoLockMinutes = parseInt(minutes, 10) || 0;
+    resetIdleTimer();
+    if (typeof isInitializing !== 'undefined' && !isInitializing && typeof safeToSync !== 'undefined' && safeToSync) {
+        if (typeof scheduleBackgroundSync === 'function') scheduleBackgroundSync();
+    }
+}
+
+// Attach activity listeners to reset the timer globally
+['mousemove', 'mousedown', 'keypress', 'touchmove', 'scroll', 'click'].forEach(evt => {
+    document.addEventListener(evt, resetIdleTimer, { passive: true });
+});
+
+// --- UI Interactions ---
+
+document.addEventListener('click', (event) => {
+    const dataMenu = document.getElementById('data-dropdown');
+    const dataBtn = document.getElementById('data-menu-btn');
+    if (dataMenu && !dataMenu.classList.contains('hidden') && !dataMenu.contains(event.target) && !dataBtn.contains(event.target)) {
+        dataMenu.classList.add('hidden');
+    }
+
+    const viewMenu = document.getElementById('view-dropdown');
+    const viewBtn = document.getElementById('view-menu-btn');
+    if (viewMenu && !viewMenu.classList.contains('hidden') && !viewMenu.contains(event.target) && !viewBtn.contains(event.target)) {
+        viewMenu.classList.add('hidden');
+    }
+});
+
+async function initializeApplication() {
+    try {
+        const res = await apiFetch('/api/config');
+        const data = await res.json();
+
+        if(data.status === 'success' && data.data) {
+            const d = data.data;
+
+            ACTIVE_TAX_YEAR = d.activeYear || new Date().getFullYear().toString();
+            const yrSelect = document.getElementById('active-tax-year');
+            if(yrSelect) yrSelect.value = ACTIVE_TAX_YEAR;
+
+            // Properly maps the newly separated Drive folders
+            if(document.getElementById('drive-folder-main')) {
+                document.getElementById('drive-folder-main').value = d.driveFolders?.mainFolder || d.driveFolders?.json || '';
+            }
+            checkDriveStatus();
+
+            if (d.uiPreferences) {
+                currentThemeMode = d.uiPreferences.theme || "dark";
+                if (typeof setThemeMode === 'function') setThemeMode(currentThemeMode);
+
+                if (d.uiPreferences.accent) {
+                    if (typeof setAccentColor === 'function') setAccentColor(d.uiPreferences.accent);
+                }
+
+                // Route to preferred tab on initialization and map to localStorage for future loads
+                const defTab = d.uiPreferences.defaultTab || 'overview';
+                const tabSelect = document.getElementById('default-tab-select');
+                if (tabSelect) tabSelect.value = defTab;
+                localStorage.setItem('budget_default_tab_preference', defTab);
+
+                // Auto-Lock initialization
+                autoLockMinutes = d.uiPreferences.autoLockTimer !== undefined ? parseInt(d.uiPreferences.autoLockTimer) : 0;
+                const autoLockSelect = document.getElementById('auto-lock-select');
+                if (autoLockSelect) autoLockSelect.value = autoLockMinutes;
+                resetIdleTimer();
+
+                if (isInitializing) {
+                    switchTab(defTab, null);
+                }
+            } else {
+                if (typeof setThemeMode === 'function') setThemeMode("dark");
+            }
+            // Inside initializeApplication() in budget.js after mapping d.uiPreferences
+            load2FAStatus();
+
+            limitsData = {};
+            if (d.limits) {
+                if (typeof d.limits['401k'] === 'number') {
+                    limitsData[ACTIVE_TAX_YEAR] = {
+                        '401k': d.limits['401k'] || 24500,
+                        'ira': d.limits.ira || 7500
+                    };
+                } else {
+                    limitsData = d.limits;
+                }
+            }
+
+            const currentLimits = limitsData[ACTIVE_TAX_YEAR] || { '401k': 24500, 'ira': 7500 };
+            document.getElementById('limit-401k').value = currentLimits['401k'];
+            document.getElementById('limit-ira').value = currentLimits.ira;
+
+            document.getElementById('yearly-salary').value = d.income?.yearlySalary || 0;
+            document.getElementById('stipend').value = d.income?.fixedMonthlyStipend || 0;
+            document.getElementById('tax-rate').value = d.income?.taxRate || 0;
+
+            document.getElementById('401k-value').value = d.deductions?.['401k']?.value || 0;
+            document.getElementById('401k-type').value = d.deductions?.['401k']?.type || 'percentage';
+            document.getElementById('401k-tax-type').value = d.deductions?.['401k']?.taxCategory || 'traditional';
+
+            document.getElementById('ira-value').value = d.deductions?.ira?.value || 0;
+            document.getElementById('ira-type').value = d.deductions?.ira?.type || 'flat';
+            document.getElementById('ira-tax-type').value = d.deductions?.ira?.taxCategory || 'traditional';
+
+            document.getElementById('savings-value').value = d.deductions?.savings?.value || 0;
+            document.getElementById('savings-type').value = d.deductions?.savings?.type || 'percentage';
+
+            expenseData = {
+                needs: d.expenses?.needs || [],
+                wants: d.expenses?.wants || [],
+                debts: d.expenses?.debts || [],
+                yearly: d.expenses?.yearly || []
+            };
+
+            accountsData = d.accounts || [];
+            creditCardsData = d.creditCards || [];
+            netWorthHistoryData = d.netWorthHistory || [];
+            purchasesData = d.purchases || [];
+            savingsGoalsData = Array.isArray(d.savingsGoals) ? d.savingsGoals : [];
+
+            const iraConfig = d.deductions?.ira || {};
+            iraLumpSumsData = iraConfig.lumpsums || [];
+
+            if (d.retirementSettings) {
+                const rs = d.retirementSettings;
+                if(document.getElementById('ret-current-age')) document.getElementById('ret-current-age').value = rs.currentAge ?? 30;
+                if(document.getElementById('ret-target-age')) document.getElementById('ret-target-age').value = rs.retirementAge ?? 65;
+                if(document.getElementById('ret-return-rate-401k')) document.getElementById('ret-return-rate-401k').value = rs.annualReturnRate401k ?? 7.0;
+                if(document.getElementById('ret-return-rate-ira')) document.getElementById('ret-return-rate-ira').value = rs.annualReturnRateIra ?? 7.0;
+                if(document.getElementById('ret-start-401k')) document.getElementById('ret-start-401k').value = rs.current401kBalance ?? 0;
+                if(document.getElementById('ret-employer-match-limit')) document.getElementById('ret-employer-match-limit').value = rs.employerMatchLimit ?? 3.0;
+                if(document.getElementById('ret-employer-match-rate')) document.getElementById('ret-employer-match-rate').value = rs.employerMatchRate ?? 100;
+                if(document.getElementById('ret-start-ira')) document.getElementById('ret-start-ira').value = rs.currentIraBalance ?? 0;
+                if(document.getElementById('ret-enable-growth')) document.getElementById('ret-enable-growth').checked = rs.enableSalaryGrowth ?? false;
+                if(document.getElementById('ret-salary-growth')) document.getElementById('ret-salary-growth').value = rs.salaryGrowthRate ?? 2.0;
+                if(document.getElementById('ret-current-salary')) document.getElementById('ret-current-salary').value = rs.currentSalary || '';
+                if(document.getElementById('ret-401k-contrib')) document.getElementById('ret-401k-contrib').value = rs.contrib401k ?? 0;
+                if(document.getElementById('ret-401k-type')) document.getElementById('ret-401k-type').value = rs.contrib401kType ?? 'percentage';
+                if(document.getElementById('ret-401k-freq')) {
+                    document.getElementById('ret-401k-freq').value = rs.contrib401kFreq ?? 'monthly';
+                    updateRetFreq('401k');
+                }
+                if(document.getElementById('ret-ira-contrib')) document.getElementById('ret-ira-contrib').value = rs.contribIra ?? 0;
+                if(document.getElementById('ret-ira-type')) document.getElementById('ret-ira-type').value = rs.contribIraType ?? 'flat';
+                if(document.getElementById('ret-ira-freq')) {
+                    document.getElementById('ret-ira-freq').value = rs.contribIraFreq ?? 'yearly';
+                    updateRetFreq('ira');
+                }
+            }
+
+            let rawAssets = d.physicalAssets || d.physical_assets || [];
+            if (!Array.isArray(rawAssets)) rawAssets = [];
+
+            const processItem = (i) => {
+                let parsedQty = parseInt(i.quantity);
+                if (isNaN(parsedQty) || parsedQty < 1) parsedQty = 1;
+
+                let parsedVal = parseFloat(i.value) || 0;
+                let parsedMarket = parseFloat(i.marketPrice) || 0;
+
+                if (parsedMarket === 0 && parsedVal > 0) {
+                    parsedMarket = parsedVal / parsedQty;
+                }
+
+                return {
+                    ...i,
+                    components: Array.isArray(i.components) ? i.components : [],
+                    accessories: Array.isArray(i.accessories) ? i.accessories : [],
+                    driveImageUrls: Array.isArray(i.driveImageUrls) ? i.driveImageUrls : [],
+                    basePrice: i.basePrice !== undefined ? parseFloat(i.basePrice) : 0,
+                    quantity: parsedQty,
+                    marketPrice: parsedMarket,
+                    value: parsedVal
+                };
+            };
+
+            if (rawAssets.length > 0 && rawAssets[0].value !== undefined && rawAssets[0].items === undefined) {
+                physicalAssetsData = [{ id: 'cat_' + Date.now().toString(), name: 'General Assets', collapsed: false, subcategories: [], items: rawAssets.map(processItem) }];
+            } else {
+                physicalAssetsData = rawAssets.map(c => ({
+                    ...c,
+                    subcategories: (Array.isArray(c.subcategories) ? c.subcategories : []).map(s => ({
+                        ...s,
+                        items: (Array.isArray(s.items) ? s.items : []).map(processItem)
+                    })),
+                    items: (Array.isArray(c.items) ? c.items : []).map(processItem)
+                }));
+            }
+
+            safeToSync = true;
+        } else if (data.status === 'not_found') {
+            safeToSync = true;
+        } else {
+            safeToSync = false;
+        }
+    } catch (error) {
+        console.log("No config found, using empty defaults.");
+        safeToSync = false;
+    }
+
+    populateActiveTaxYearDropdown();
+
+    renderLists();
+    renderPurchases();
+    renderAccounts();
+    renderCreditCards();
+    renderPhysicalAssets();
+    if (typeof renderSavingsGoals === 'function') renderSavingsGoals();
+    if (typeof renderDebtPayoffPlanner === 'function') renderDebtPayoffPlanner();
+    if (typeof renderUpcomingRenewals === 'function') renderUpcomingRenewals();
+    if (typeof syncSandboxDefaults === 'function') syncSandboxDefaults();
+
+    toggleIraTypeView();
+    renderIraLumpSums();
+
+    isInitializing = false;
+    calculateAndUpdateUI();
+
+    if (!safeToSync) setSyncStatus("Parse Error - Auto-sync disabled", true);
+    else setSyncStatus("Ready");
+
+    checkUploadStatus();
+    startGlobalMonitor();
+}
+
+// --- IRA LUMP SUM DOM MANIPULATION ---
+function toggleIraTypeView() {
+    const type = document.getElementById('ira-type').value;
+    const panel = document.getElementById('ira-lumpsum-panel');
+    const valInput = document.getElementById('ira-value');
+
+    if (type === 'lumpsum') {
+        if(panel) panel.classList.remove('hidden');
+        if(valInput) {
+            valInput.disabled = true;
+            valInput.classList.add('opacity-50');
+        }
+    } else {
+        if(panel) panel.classList.add('hidden');
+        if(valInput) {
+            valInput.disabled = false;
+            valInput.classList.remove('opacity-50');
+        }
+    }
+    if (!isInitializing) calculateAndUpdateUI();
+}
+
+function renderIraLumpSums() {
+    const list = document.getElementById('ira-lumpsum-list');
+    if (!list) return;
+    list.innerHTML = '';
+
+    const limit = parseFloat(document.getElementById('limit-ira').value) || 7500;
+    const availableYears = getAvailableTaxYears();
+
+    const totalLoggedForYear = iraLumpSumsData
+        .filter(item => (item.taxYear || ACTIVE_TAX_YEAR) === ACTIVE_TAX_YEAR)
+        .reduce((sum, item) => sum + (parseFloat(item.amount) || 0), 0);
+
+    const capEl = document.getElementById('ira-lumpsum-cap');
+    if (capEl) {
+        capEl.textContent = `($${totalLoggedForYear.toLocaleString('en-US', {minimumFractionDigits: 2})} / $${limit.toLocaleString('en-US')} FOR ${ACTIVE_TAX_YEAR})`;
+        capEl.className = totalLoggedForYear > limit ? "text-[10px] text-red-400 font-mono font-bold" : "text-[10px] text-gray-400 font-mono";
+    }
+
+    iraLumpSumsData.forEach(lump => {
+        const row = document.createElement('div');
+        row.className = 'flex items-center space-x-1 bg-gray-900/40 p-1.5 rounded border border-gray-700/50 group';
+
+        const yearOptionsHtml = availableYears.map(y =>
+            `<option value="${y}" ${(lump.taxYear || ACTIVE_TAX_YEAR) === y ? 'selected' : ''}>${y}</option>`
+        ).join('');
+
+        row.innerHTML = `
+            <select onchange="updateIraLumpSum('${lump.id}', 'taxYear', this.value)" class="bg-gray-800 border border-gray-600 rounded px-1 py-0.5 text-xs text-indigo-300 focus:border-brand-500 outline-none w-16 cursor-pointer" title="Tax Year">
+                ${yearOptionsHtml}
+            </select>
+            <div class="relative flex items-center w-32 flex-shrink-0">
+                <input type="text" value="${escapeHtml(lump.date || '')}" placeholder="YYYY-MM-DD"
+                    onchange="commitHybridDate(this, (v) => updateIraLumpSum('${lump.id}', 'date', v))"
+                    class="w-full bg-gray-800 border border-gray-600 rounded py-0.5 pl-1.5 pr-6 text-xs text-gray-300 font-mono focus:border-brand-500 outline-none" title="Type date (YYYY-MM-DD or MM/DD/YYYY) or click calendar">
+                <input type="date" value="${escapeHtml(lump.date || '')}" tabindex="-1"
+                    onchange="syncHybridDateFromPicker(this, (v) => updateIraLumpSum('${lump.id}', 'date', v))"
+                    class="sr-only pointer-events-none">
+                <button type="button" onclick="openHybridDatePicker(this)" class="absolute right-1 text-gray-400 hover:text-brand-300 p-0.5" title="Open date picker">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                </button>
+            </div>
+            <div class="relative w-24 flex-shrink-0">
+                <span class="absolute left-1.5 top-0.5 text-gray-500 text-xs">$</span>
+                <input type="number" value="${lump.amount}" oninput="updateIraLumpSum('${lump.id}', 'amount', this.value)" class="w-full bg-gray-800 border border-transparent focus:border-brand-500 rounded py-0.5 pl-4 pr-1 text-xs text-indigo-300 outline-none font-mono" placeholder="0">
+            </div>
+            <input type="text" value="${escapeHtml(lump.note || '')}" oninput="updateIraLumpSum('${lump.id}', 'note', this.value)" class="w-full bg-transparent border-none rounded px-1 text-xs text-gray-400 outline-none placeholder-gray-600" placeholder="Note (Optional)">
+            <button type="button" onclick="deleteIraLumpSum('${lump.id}')" class="delete-action-btn text-gray-600 hover:text-red-400 opacity-75 lg:opacity-0 group-hover:opacity-100 transition px-1 flex-shrink-0" title="Delete">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+            </button>
+        `;
+        list.appendChild(row);
+    });
+    toggleBackgroundLocks(isBackgroundProcessActive);
+}
+
+function addIraLumpSum() {
+    iraLumpSumsData.unshift({
+        id: 'lump_' + Date.now().toString(),
+        date: getTodayStr(),
+        amount: 0,
+        note: "",
+        taxYear: ACTIVE_TAX_YEAR
+    });
+    renderIraLumpSums();
+    calculateAndUpdateUI();
+}
+
+function updateIraLumpSum(id, field, value) {
+    const item = iraLumpSumsData.find(x => x.id === id);
+    if (item) {
+        item[field] = field === 'amount' ? (parseFloat(value) || 0) : value;
+        calculateAndUpdateUI();
+    }
+}
+
+function deleteIraLumpSum(id) {
+    if (isBackgroundProcessActive) { alert("Action disabled while background processes are running."); return; }
+    showConfirmModal("Delete Deposit", "Are you sure you want to remove this IRA deposit?", () => {
+        iraLumpSumsData = iraLumpSumsData.filter(x => x.id !== id);
+        renderIraLumpSums();
+        calculateAndUpdateUI();
+    });
+}
+
+function renderPurchaseTotals() {
+    const grid = document.getElementById('purchase-monthly-grid');
+    const yearSelect = document.getElementById('purchase-year-select');
+    const titleSpan = document.getElementById('purchase-totals-title');
+    const catContainer = document.getElementById('purchase-category-totals');
+    const monthSelect = document.getElementById('purchase-cat-month-select'); // New selector
+
+    if (!grid || !yearSelect || !titleSpan) return;
+
+    let years = new Set();
+    const currentYear = new Date().getFullYear().toString();
+    years.add(currentYear);
+
+    purchasesData.forEach(p => {
+        if (p.orderDate) {
+            const parts = p.orderDate.split('-');
+            if (parts[0] && parts[0].length === 4) {
+                years.add(parts[0]);
+            }
+        }
+    });
+
+    let sortedYears = Array.from(years).sort((a, b) => b - a);
+    let selectedYear = yearSelect.value || currentYear;
+    if (!sortedYears.includes(selectedYear)) selectedYear = sortedYears[0];
+
+    const currentOptions = Array.from(yearSelect.options).map(o => o.value).join(',');
+    if (currentOptions !== sortedYears.join(',')) {
+        yearSelect.innerHTML = '';
+        sortedYears.forEach(y => {
+            const opt = document.createElement('option');
+            opt.value = y;
+            opt.textContent = y;
+            yearSelect.appendChild(opt);
+        });
+        yearSelect.value = selectedYear;
+    } else {
+        selectedYear = yearSelect.value;
+    }
+
+    let monthlyTotals = new Array(12).fill(0);
+    let yearlyTotal = 0;
+
+    // Category Tracking & Selected Time Period
+    let catTotals = { need: 0, want: 0, debt: 0, other: 0 };
+    const selectedMonth = monthSelect ? monthSelect.value : 'all';
+
+    purchasesData.forEach(p => {
+        if (p.orderDate && p.orderDate.startsWith(selectedYear)) {
+            const price = parseFloat(p.purchasePrice) || 0;
+            const parts = p.orderDate.split('-');
+
+            if (parts.length >= 2) {
+                const monthStr = parts[1]; // "01", "02", etc.
+                const monthIdx = parseInt(monthStr, 10) - 1;
+
+                // Aggregate monthly/yearly totals for the top grid
+                if (monthIdx >= 0 && monthIdx <= 11) {
+                    monthlyTotals[monthIdx] += price;
+                    yearlyTotal += price;
+                }
+
+                // Aggregate category totals based on the selected month filter
+                if (selectedMonth === 'all' || selectedMonth === monthStr) {
+                    const cat = p.category || 'other';
+                    if (catTotals[cat] !== undefined) {
+                        catTotals[cat] += price;
+                    } else {
+                        catTotals.other += price;
+                    }
+                }
+            }
+        }
+    });
+
+    const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let gridHtml = '';
+
+    monthNames.forEach((name, idx) => {
+        const total = monthlyTotals[idx];
+        const hasAmount = total > 0;
+        const mm = String(idx + 1).padStart(2, '0');
+        const isSelected = selectedMonth === mm;
+        const fmtTotal = total.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+
+        gridHtml += `
+            <button type="button" onclick="selectPurchaseMonth('${mm}')" class="flex flex-col bg-gray-800 rounded p-1.5 border ${isSelected ? 'border-brand-400 ring-1 ring-brand-400/50 bg-brand-500/10' : hasAmount ? 'border-teal-500/50 hover:border-brand-400/60' : 'border-gray-700/50 hover:border-gray-600'} items-center justify-center transition cursor-pointer" title="${isSelected ? 'Click to show all months' : `Filter purchases to ${name} ${selectedYear}`}">
+                <span class="text-[10px] uppercase font-bold ${isSelected ? 'text-brand-300' : hasAmount ? 'text-teal-400' : 'text-gray-500'}">${name}</span>
+                <span class="text-[11px] font-mono ${hasAmount || isSelected ? 'text-gray-200' : 'text-gray-600'}">$${fmtTotal}</span>
+            </button>
+        `;
+    });
+
+    grid.innerHTML = gridHtml;
+    titleSpan.innerHTML = `Monthly Spending <span class="text-gray-500 font-normal normal-case ml-2 tracking-normal">| Total: <span class="font-mono text-teal-400 font-bold">$${yearlyTotal.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span></span>`;
+
+    const purBadge = document.getElementById('inline-purchases-total');
+    if (purBadge) {
+        purBadge.textContent = `$${yearlyTotal.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}/yr`;
+    }
+
+    // Render the Filtered Category Breakdown Ribbon
+    if (catContainer) {
+        catContainer.innerHTML = `
+            <div class="bg-gray-800/80 p-2 rounded border border-green-500/30 flex flex-col items-center justify-center">
+                <span class="text-[9px] text-gray-400 uppercase tracking-wider font-bold mb-0.5">Needs</span>
+                <span class="text-xs font-mono text-green-400 font-bold">$${catTotals.need.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
+            </div>
+            <div class="bg-gray-800/80 p-2 rounded border border-yellow-500/30 flex flex-col items-center justify-center">
+                <span class="text-[9px] text-gray-400 uppercase tracking-wider font-bold mb-0.5">Wants</span>
+                <span class="text-xs font-mono text-yellow-400 font-bold">$${catTotals.want.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
+            </div>
+            <div class="bg-gray-800/80 p-2 rounded border border-red-500/30 flex flex-col items-center justify-center">
+                <span class="text-[9px] text-gray-400 uppercase tracking-wider font-bold mb-0.5">Debts</span>
+                <span class="text-xs font-mono text-red-400 font-bold">$${catTotals.debt.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
+            </div>
+            <div class="bg-gray-800/80 p-2 rounded border border-gray-600/50 flex flex-col items-center justify-center">
+                <span class="text-[9px] text-gray-400 uppercase tracking-wider font-bold mb-0.5">Other</span>
+                <span class="text-xs font-mono text-gray-300 font-bold">$${catTotals.other.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
+            </div>
+        `;
+    }
+    if (typeof renderPurchaseTrendChart === 'function') {
+        renderPurchaseTrendChart(selectedYear);
+    }
+}
+
+function selectPurchaseMonth(mm) {
+    const monthSelect = document.getElementById('purchase-cat-month-select');
+    if (!monthSelect) return;
+    monthSelect.value = (monthSelect.value === mm) ? 'all' : mm;
+    renderPurchaseTotals();
+    renderPurchases();
+    if (typeof renderPurchasesGallery === 'function' && !document.getElementById('bb-purchases-gallery')?.classList.contains('hidden')) {
+        renderPurchasesGallery();
+    }
+}
+
+function renderPurchases() {
+    const container = document.getElementById('purchases-list');
+    if(!container) return;
+    container.innerHTML = '';
+
+    const sortMode = document.getElementById('purchase-sort-select') ? document.getElementById('purchase-sort-select').value : 'default';
+    const photoFilter = document.getElementById('purchase-photo-filter') ? document.getElementById('purchase-photo-filter').value : 'all';
+    const selectedYear = document.getElementById('purchase-year-select')?.value || '';
+    const selectedMonth = document.getElementById('purchase-cat-month-select')?.value || 'all';
+    const monthFilterPrefix = (selectedMonth !== 'all' && selectedYear) ? `${selectedYear}-${selectedMonth}` : '';
+
+    let filtered = purchasesData.filter(p => {
+        if (monthFilterPrefix && !String(p.orderDate || '').startsWith(monthFilterPrefix)) {
+            return false;
+        }
+        if (purchaseSearchQuery) {
+            const tagStr = (Array.isArray(p.tags) ? p.tags : []).join(' ').toLowerCase();
+            if (
+                !String(p.name || '').toLowerCase().includes(purchaseSearchQuery) &&
+                !String(p.orderNumber || '').toLowerCase().includes(purchaseSearchQuery) &&
+                !tagStr.includes(purchaseSearchQuery)
+            ) {
+                return false;
+            }
+        }
+        const imgCount = p.imageUrls ? p.imageUrls.length : 0;
+        if (photoFilter === 'with' && imgCount === 0) return false;
+        if (photoFilter === 'without' && imgCount > 0) return false;
+        return true;
+    });
+
+    if (monthFilterPrefix) {
+        const mNames = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+        const mLabel = mNames[parseInt(selectedMonth, 10) - 1] || selectedMonth;
+        const banner = document.createElement('div');
+        banner.className = 'flex items-center justify-between gap-2 px-3 py-1.5 rounded bg-brand-500/10 border border-brand-500/30 text-[11px] text-brand-300';
+        banner.innerHTML = `
+            <span>Showing <strong>${mLabel} ${selectedYear}</strong> (${filtered.length} purchase${filtered.length === 1 ? '' : 's'})</span>
+            <button type="button" onclick="selectPurchaseMonth('${selectedMonth}')" class="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-brand-600/30 hover:bg-brand-600 text-white transition">Show All</button>
+        `;
+        container.appendChild(banner);
+    }
+
+    if (sortMode !== 'default') {
+        const parseDateTs = (raw) => {
+            const s = String(raw || '').trim();
+            if (!s) return null;
+            const iso = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+            if (iso) return Date.UTC(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+            const mdy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/);
+            if (mdy) {
+                let yr = Number(mdy[3]);
+                if (yr < 100) yr += (yr >= 70 ? 1900 : 2000);
+                return Date.UTC(yr, Number(mdy[1]) - 1, Number(mdy[2]));
+            }
+            const t = Date.parse(s);
+            return isNaN(t) ? null : t;
+        };
+        filtered = [...filtered].sort((a, b) => {
+            if (sortMode === 'newest' || sortMode === 'oldest') {
+                const ta = parseDateTs(a.orderDate);
+                const tb = parseDateTs(b.orderDate);
+                if (ta === null && tb === null) return 0;
+                if (ta === null) return 1;
+                if (tb === null) return -1;
+                return sortMode === 'newest' ? (tb - ta) : (ta - tb);
+            }
+            if (sortMode === 'price-desc') return (parseFloat(b.purchasePrice) || 0) - (parseFloat(a.purchasePrice) || 0);
+            if (sortMode === 'price-asc') return (parseFloat(a.purchasePrice) || 0) - (parseFloat(b.purchasePrice) || 0);
+            if (sortMode === 'name-asc') return String(a.name || '').localeCompare(String(b.name || ''));
+            return 0;
+        });
+    }
+
+    filtered.forEach(p => {
+        const imgCount = p.imageUrls ? p.imageUrls.length : 0;
+        const viewBtnText = imgCount > 0 ? `Images (${imgCount})` : 'Images';
+        const hasImagesClass = imgCount > 0 ? 'flex' : 'hidden';
+
+        let imagesHtml = '';
+        if (imgCount > 0) {
+            imagesHtml = p.imageUrls.map(url => `
+                <div class="relative group/img inline-block">
+                    <img data-src="${url}" loading="lazy" decoding="async" onclick="openImageViewer('${url}')" class="h-24 w-24 object-cover rounded shadow-sm border border-gray-700/50 cursor-pointer hover:border-teal-400 transition bg-gray-950" title="Click to enlarge">
+                    <button onclick="deletePurchaseImage('${p.id}', '${url}')" class="delete-action-btn absolute top-1 right-1 bg-red-600 hover:bg-red-700 text-white rounded-full p-1 shadow opacity-0 group-hover/img:opacity-100 transition" title="Remove Image">
+                        <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                    </button>
+                </div>
+            `).join('');
+        }
+
+        const uploadDisabledStr = isBackgroundProcessActive ? 'disabled' : '';
+        const uploadCursorClass = isBackgroundProcessActive ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:text-green-400';
+
+        const row = document.createElement('div');
+        row.setAttribute('data-pur-id', p.id);
+        row.className = 'bg-gray-900/40 p-2.5 rounded-lg border border-gray-700/50 flex flex-col space-y-2.5 group';
+        row.innerHTML = `
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between w-full gap-2">
+                <!-- Bulk Select, Delete Button & Fluid Item Name -->
+                <div class="flex items-center space-x-1.5 flex-1 min-w-0 w-full">
+                    <input type="checkbox" class="bb-bulk-cb accent-amber-500 cursor-pointer flex-shrink-0" ${typeof isBulkSelected === 'function' && isBulkSelected('purchase', p.id) ? 'checked' : ''} onchange="toggleBulkSelect('purchase', '${p.id}', this.checked)" title="Select for bulk action" />
+                    <button onclick="deletePurchase('${p.id}')" class="delete-action-btn text-gray-600 hover:text-red-400 opacity-75 lg:opacity-0 group-hover:opacity-100 transition px-1 flex-shrink-0" title="Delete">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                    </button>
+                    <input type="text" value="${escapeHtml(p.name)}"
+                        oninput="updatePurchaseData('${p.id}', 'name', this.value)"
+                        class="bg-transparent font-medium text-white border-b border-transparent hover:border-gray-600 focus:border-brand-500 outline-none text-sm w-full placeholder-gray-600 truncate" placeholder="Item Name">
+                </div>
+
+                <!-- Category, Order Number, Date, Price, and Upload -->
+                <div class="flex flex-wrap sm:flex-nowrap items-center gap-2 pl-6 sm:pl-0 flex-shrink-0 w-full sm:w-auto mt-1 sm:mt-0">
+                    
+                    <!-- Top Row on Mobile (Category & Order #) -->
+                    <select onchange="updatePurchaseData('${p.id}', 'category', this.value)" class="bg-gray-800 border border-gray-700 rounded py-1 px-1 sm:px-2 text-xs text-gray-300 focus:border-brand-500 outline-none w-[calc(50%-0.25rem)] sm:w-20 cursor-pointer">
+                        <option value="need" ${p.category === 'need' ? 'selected' : ''}>Need</option>
+                        <option value="want" ${p.category === 'want' ? 'selected' : ''}>Want</option>
+                        <option value="debt" ${p.category === 'debt' ? 'selected' : ''}>Debt</option>
+                        <option value="other" ${!['need','want','debt'].includes(p.category) ? 'selected' : ''}>Other</option>
+                    </select>
+
+                    <input type="text" value="${escapeHtml(p.orderNumber)}"
+                        oninput="updatePurchaseData('${p.id}', 'orderNumber', this.value)"
+                        class="bg-gray-800 border border-gray-700 rounded py-1 px-2 text-xs text-gray-300 focus:border-brand-500 outline-none w-[calc(50%-0.25rem)] sm:w-24 placeholder-gray-600 font-mono truncate" placeholder="Order #">
+
+                    <!-- Bottom Row on Mobile (Date, Price, Upload Icon) -->
+                    <div class="relative flex items-center flex-1 min-w-[7.5rem] sm:w-32 sm:flex-none">
+                        <input type="text" id="pur-date-${p.id}" value="${escapeHtml(p.orderDate)}" placeholder="YYYY-MM-DD"
+                            onchange="commitHybridDate(this, (v) => updatePurchaseData('${p.id}', 'orderDate', v))"
+                            class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-2 pr-6 text-xs text-gray-300 font-mono focus:border-brand-500 outline-none" title="Type date (YYYY-MM-DD or MM/DD/YYYY) or click calendar">
+                        <input type="date" value="${escapeHtml(p.orderDate)}" tabindex="-1"
+                            onchange="syncHybridDateFromPicker(this, (v) => updatePurchaseData('${p.id}', 'orderDate', v))"
+                            class="sr-only pointer-events-none">
+                        <button type="button" onclick="openHybridDatePicker(this)" class="absolute right-1.5 text-gray-400 hover:text-brand-300 p-0.5" title="Open date picker">
+                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                        </button>
+                    </div>
+
+                    <div class="relative flex-1 min-w-[5rem] sm:w-28 sm:flex-none flex-shrink-0">
+                        <span class="absolute left-1.5 top-1 text-gray-500 text-xs">$</span>
+                        <input type="number" id="pur-price-${p.id}" value="${p.purchasePrice}"
+                            oninput="updatePurchaseData('${p.id}', 'purchasePrice', this.value)"
+                            class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-4 pr-1 text-xs text-teal-400 font-mono focus:border-brand-500 outline-none" placeholder="0.00">
+                    </div>
+
+                    <label class="${uploadCursorClass} asset-upload-label text-gray-500 transition px-1 flex-shrink-0" title="Upload Images">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
+                        <input type="file" multiple class="hidden asset-upload-input" accept="image/*" onchange="uploadPurchaseImages('${p.id}', this.files)" ${uploadDisabledStr}>
+                    </label>
+                    <button type="button" onclick="duplicatePurchase('${p.id}')" class="text-[10px] px-1.5 py-0.5 rounded border border-gray-700/70 text-gray-400 hover:text-white hover:border-gray-500 transition whitespace-nowrap flex-shrink-0" title="Duplicate Purchase">Dup</button>
+                    <button type="button" onclick="openConvertPurchaseModal('${p.id}')" class="text-[10px] px-1.5 py-0.5 rounded border border-gray-700/70 text-gray-400 hover:text-brand-300 hover:border-brand-400/60 transition whitespace-nowrap flex-shrink-0" title="Copy to Physical Assets">→ Asset</button>
+                </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-1.5 w-full px-1 pl-6 mt-1">
+                ${imgCount > 0 ? `
+                <button onclick="togglePurchaseImage('${p.id}')" class="text-[10px] font-semibold text-teal-400 hover:text-teal-300 transition flex items-center mr-1" title="Toggle Images">
+                    <svg class="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2,2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                    ${viewBtnText}
+                </button>` : ''}
+                ${renderItemTagsHtml(p.tags, 'purchase', p.id)}
+            </div>
+
+            <div id="pur-img-container-${p.id}" class="hidden w-full pt-2 mt-2 border-t border-gray-700/50 flex-wrap gap-2 justify-center bg-gray-900/60 rounded pb-2 px-2">
+                ${imagesHtml}
+            </div>
+        `;
+        container.appendChild(row);
+    });
+    toggleBackgroundLocks(isBackgroundProcessActive);
+}
+
+function addPurchase() {
+    window.openSection('content-purchases', 'icon-purchases');
+    clearSearch('purchase');
+    purchasesData.unshift({ id: 'pur_' + Date.now().toString(), name: 'New Item', category: 'other', orderNumber: '', purchasePrice: 0, orderDate: getTodayStr() });
+    renderPurchases();
+    calculateAndUpdateUI();
+}
+
+function updatePurchaseData(id, field, val) {
+    const p = purchasesData.find(x => x.id === id);
+    if (p) {
+        if (field === 'purchasePrice') p[field] = parseFloat(val) || 0;
+        else p[field] = val;
+        if (field === 'name' || field === 'orderNumber') {
+            if (typeof scheduleBackgroundSync === 'function') scheduleBackgroundSync();
+        } else {
+            calculateAndUpdateUI();
+        }
+    }
+}
+
+function deletePurchase(id) {
+    if (isBackgroundProcessActive) { alert("Action disabled while background processes are running."); return; }
+    const idx = purchasesData.findIndex(x => x.id === id);
+    if (idx === -1) return;
+    const removed = purchasesData.splice(idx, 1)[0];
+    renderPurchases();
+    calculateAndUpdateUI();
+    if (typeof showUndoToast === 'function') {
+        showUndoToast(`Deleted purchase "${removed.name || 'Item'}"`, () => {
+            purchasesData.splice(Math.min(idx, purchasesData.length), 0, removed);
+            renderPurchases();
+            calculateAndUpdateUI();
+        });
+    }
+}
+
+// --- CREDIT CARDS DOM MANIPULATION ---
+function renderCreditCards() {
+    const container = document.getElementById('credit-cards-list');
+    if(!container) return;
+    container.innerHTML = '';
+
+    const filtered = creditCardsData.filter(c => !ccSearchQuery || String(c.name || '').toLowerCase().includes(ccSearchQuery));
+
+    filtered.forEach(cc => {
+        const row = document.createElement('div');
+        row.className = 'bg-gray-900/40 p-2.5 rounded-lg border border-gray-700/50 flex flex-col space-y-2 group';
+        row.innerHTML = `
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between w-full gap-2">
+                <!-- Delete Button & Full Width Card/Line Name -->
+                <div class="flex items-center space-x-1.5 flex-1 min-w-0 w-full">
+                    <button onclick="deleteCreditCard('${cc.id}')" class="delete-action-btn text-gray-600 hover:text-rose-400 opacity-75 lg:opacity-0 group-hover:opacity-100 transition px-1 flex-shrink-0" title="Delete">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                    </button>
+                    <input type="text" value="${escapeHtml(cc.name)}"
+                        oninput="updateCreditCardName('${cc.id}', this.value)"
+                        class="bg-transparent font-medium text-white border-b border-transparent hover:border-gray-600 focus:border-brand-500 focus:border-brand-500 outline-none text-sm w-full placeholder-gray-600 truncate" placeholder="Card / Line Name">
+                </div>
+
+                <!-- Balance, APR %, and Min Payment Inputs -->
+                <div class="flex flex-wrap items-center justify-start gap-2 pl-6 sm:pl-0 flex-shrink-0 w-full sm:w-auto">
+                    <div class="relative w-28">
+                        <span class="absolute left-1.5 top-1 text-gray-500 text-xs">$</span>
+                        <input type="number" value="${cc.balance}"
+                            oninput="updateCreditCardBalance('${cc.id}', this.value)"
+                            class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-4 pr-1 text-xs text-rose-400 font-mono focus:border-brand-500 outline-none" placeholder="0.00" title="Current Balance">
+                    </div>
+                    <div class="relative w-20">
+                        <input type="number" step="0.01" value="${cc.apr || ''}"
+                            oninput="updateCreditCardField('${cc.id}', 'apr', this.value)"
+                            class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-1.5 pr-5 text-xs text-gray-300 font-mono focus:border-brand-500 outline-none" placeholder="APR" title="APR %">
+                        <span class="absolute right-1.5 top-1 text-gray-500 text-[10px]">%</span>
+                    </div>
+                    <div class="relative w-24">
+                        <span class="absolute left-1.5 top-1 text-gray-500 text-[10px]">Min $</span>
+                        <input type="number" value="${cc.minPayment || ''}"
+                            oninput="updateCreditCardField('${cc.id}', 'minPayment', this.value)"
+                            class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-10 pr-1 text-xs text-gray-300 font-mono focus:border-brand-500 outline-none" placeholder="auto" title="Minimum Monthly Payment">
+                    </div>
+                </div>
+            </div>
+        `;
+        container.appendChild(row);
+    });
+    toggleBackgroundLocks(isBackgroundProcessActive);
+}
+
+function addCreditCard() {
+    window.openSection('content-creditcards', 'icon-creditcards');
+    clearSearch('cc');
+    creditCardsData.unshift({ id: 'cc_' + Date.now().toString(), name: 'Credit Card', balance: 0 });
+    renderCreditCards();
+    calculateAndUpdateUI();
+}
+
+function updateCreditCardName(id, val) {
+    const cc = creditCardsData.find(c => c.id === id);
+    if (cc) {
+        cc.name = val;
+        if (typeof scheduleBackgroundSync === 'function') scheduleBackgroundSync();
+    }
+}
+
+function updateCreditCardBalance(id, val) {
+    const cc = creditCardsData.find(c => c.id === id);
+    if (cc) {
+        cc.balance = parseFloat(val) || 0;
+        calculateAndUpdateUI();
+        if (typeof renderDebtPayoffPlanner === 'function') renderDebtPayoffPlanner();
+    }
+}
+
+function updateCreditCardField(id, field, val) {
+    const cc = creditCardsData.find(c => c.id === id);
+    if (cc) {
+        cc[field] = parseFloat(val) || 0;
+        if (typeof renderDebtPayoffPlanner === 'function') renderDebtPayoffPlanner();
+        if (typeof scheduleBackgroundSync === 'function') scheduleBackgroundSync();
+    }
+}
+
+function deleteCreditCard(id) {
+    if (isBackgroundProcessActive) { alert("Action disabled while background processes are running."); return; }
+    const idx = creditCardsData.findIndex(c => c.id === id);
+    if (idx === -1) return;
+    const removed = creditCardsData.splice(idx, 1)[0];
+    renderCreditCards();
+    calculateAndUpdateUI();
+    if (typeof showUndoToast === 'function') {
+        showUndoToast(`Deleted card "${removed.name || 'Card'}"`, () => {
+            creditCardsData.splice(Math.min(idx, creditCardsData.length), 0, removed);
+            renderCreditCards();
+            calculateAndUpdateUI();
+        });
+    }
+}
+
+// --- CPC COMPONENTS & GUN ACCESSORIES LOGIC ---
+function addComponent(assetId) {
+    for (const cat of physicalAssetsData) {
+        let asset = cat.items.find(a => a.id === assetId);
+        if (!asset) {
+            for (const sub of cat.subcategories) {
+                asset = sub.items.find(a => a.id === assetId);
+                if (asset) break;
+            }
+        }
+        if (asset) {
+            asset.components = asset.components || [];
+            asset.components.unshift({ id: 'comp_' + Date.now().toString(), name: 'Part', price: 0 });
+
+            const compTotal = asset.components.reduce((sum, c) => sum + (parseFloat(c.price) || 0), 0);
+            asset.value = compTotal * (parseInt(asset.quantity) || 1);
+
+            renderPhysicalAssets();
+            calculateAndUpdateUI();
+            return;
+        }
+    }
+}
+
+function updateComponentData(assetId, compId, field, val) {
+    for (const cat of physicalAssetsData) {
+        let asset = cat.items.find(a => a.id === assetId);
+        if (!asset) {
+            for (const sub of cat.subcategories) {
+                asset = sub.items.find(a => a.id === assetId);
+                if (asset) break;
+            }
+        }
+        if (asset) {
+            const comp = asset.components.find(c => c.id === compId);
+            if (comp) {
+                if (field === 'price') comp.price = parseFloat(val) || 0;
+                else comp.name = val;
+
+                const compTotal = asset.components.reduce((sum, c) => sum + (parseFloat(c.price) || 0), 0);
+                asset.value = compTotal * (parseInt(asset.quantity) || 1);
+
+                const valInput = document.getElementById(`asset-val-${assetId}`);
+                if (valInput && valInput.hasAttribute('readonly')) valInput.value = asset.value;
+
+                calculateAndUpdateUI();
+                return;
+            }
+        }
+    }
+}
+
+function deleteComponent(assetId, compId) {
+    if (isBackgroundProcessActive) { alert("Action disabled while background processes are running."); return; }
+    showConfirmModal("Delete Part", "Are you sure you want to remove this part?", () => {
+        for (const cat of physicalAssetsData) {
+            let asset = cat.items.find(a => a.id === assetId);
+            if (!asset) {
+                for (const sub of cat.subcategories) {
+                    asset = sub.items.find(a => a.id === assetId);
+                    if (asset) break;
+                }
+            }
+            if (asset) {
+                asset.components = asset.components.filter(c => c.id !== compId);
+                const compTotal = asset.components.reduce((sum, c) => sum + (parseFloat(c.price) || 0), 0);
+                asset.value = compTotal * (parseInt(asset.quantity) || 1);
+
+                renderPhysicalAssets();
+                calculateAndUpdateUI();
+                return;
+            }
+        }
+    });
+}
+
+function addAccessory(assetId) {
+    for (const cat of physicalAssetsData) {
+        let asset = cat.items.find(a => a.id === assetId);
+        if (!asset) {
+            for (const sub of cat.subcategories) {
+                asset = sub.items.find(a => a.id === assetId);
+                if (asset) break;
+            }
+        }
+        if (asset) {
+            asset.accessories = asset.accessories || [];
+            asset.accessories.unshift({ id: 'acc_' + Date.now().toString(), name: 'Accessory', price: 0 });
+
+            const accTotal = asset.accessories.reduce((sum, a) => sum + (parseFloat(a.price) || 0), 0);
+            asset.value = ((parseFloat(asset.basePrice) || 0) + accTotal) * (parseInt(asset.quantity) || 1);
+
+            renderPhysicalAssets();
+            calculateAndUpdateUI();
+            return;
+        }
+    }
+}
+
+function updateAccessoryData(assetId, accId, field, val) {
+    for (const cat of physicalAssetsData) {
+        let asset = cat.items.find(a => a.id === assetId);
+        if (!asset) {
+            for (const sub of cat.subcategories) {
+                asset = sub.items.find(a => a.id === assetId);
+                if (asset) break;
+            }
+        }
+        if (asset) {
+            const acc = asset.accessories.find(a => a.id === accId);
+            if (acc) {
+                if (field === 'price') acc.price = parseFloat(val) || 0;
+                else acc.name = val;
+
+                const accTotal = asset.accessories.reduce((sum, a) => sum + (parseFloat(a.price) || 0), 0);
+                asset.value = ((parseFloat(asset.basePrice) || 0) + accTotal) * (parseInt(asset.quantity) || 1);
+
+                const valInput = document.getElementById(`asset-val-${assetId}`);
+                if (valInput && valInput.hasAttribute('readonly')) valInput.value = asset.value;
+
+                const accTotalDisplay = document.getElementById(`acc-total-${assetId}`);
+                if (accTotalDisplay) accTotalDisplay.textContent = accTotal.toFixed(2);
+
+                calculateAndUpdateUI();
+                return;
+            }
+        }
+    }
+}
+
+function deleteAccessory(assetId, accId) {
+    if (isBackgroundProcessActive) { alert("Action disabled while background processes are running."); return; }
+    showConfirmModal("Delete Accessory", "Are you sure you want to remove this accessory?", () => {
+        for (const cat of physicalAssetsData) {
+            let asset = cat.items.find(a => a.id === assetId);
+            if (!asset) {
+                for (const sub of cat.subcategories) {
+                    asset = sub.items.find(a => a.id === assetId);
+                    if (asset) break;
+                }
+            }
+            if (asset) {
+                asset.accessories = asset.accessories.filter(a => a.id !== accId);
+
+                const accTotal = asset.accessories.reduce((sum, a) => sum + (parseFloat(a.price) || 0), 0);
+                asset.value = ((parseFloat(asset.basePrice) || 0) + accTotal) * (parseInt(asset.quantity) || 1);
+
+                renderPhysicalAssets();
+                calculateAndUpdateUI();
+                return;
+            }
+        }
+    });
+}
+
+function updateGunBasePrice(assetId, val) {
+    for (const cat of physicalAssetsData) {
+        let asset = cat.items.find(a => a.id === assetId);
+        if (!asset) {
+            for (const sub of cat.subcategories) {
+                asset = sub.items.find(a => a.id === assetId);
+                if (asset) break;
+            }
+        }
+        if (asset) {
+            asset.basePrice = parseFloat(val) || 0;
+            const accTotal = (asset.accessories || []).reduce((sum, a) => sum + (parseFloat(a.price) || 0), 0);
+            asset.value = (asset.basePrice + accTotal) * (parseInt(asset.quantity) || 1);
+
+            const valInput = document.getElementById(`asset-val-${assetId}`);
+            if (valInput && valInput.hasAttribute('readonly')) valInput.value = asset.value;
+
+            calculateAndUpdateUI();
+            return;
+        }
+    }
+}
+
+function updateSerialNumber(assetId, val) {
+    for (const cat of physicalAssetsData) {
+        let asset = cat.items.find(a => a.id === assetId);
+        if (!asset) {
+            for (const sub of cat.subcategories) {
+                asset = sub.items.find(a => a.id === assetId);
+                if (asset) break;
+            }
+        }
+        if (asset) {
+            asset.serialNumber = val;
+            calculateAndUpdateUI();
+            return;
+        }
+    }
+}
+
+function updateAssetQuantity(itemId, val) {
+    for (const cat of physicalAssetsData) {
+        let asset = cat.items.find(a => a.id === itemId);
+        let found = false;
+
+        if (asset) {
+            found = true;
+        } else {
+            for (const sub of cat.subcategories) {
+                asset = sub.items.find(a => a.id === itemId);
+                if (asset) { found = true; break; }
+            }
+        }
+
+        if (found && asset) {
+            let parsedQty = parseInt(val);
+            if (isNaN(parsedQty) || parsedQty < 1) parsedQty = 1;
+
+            let unitPrice = (asset.marketPrice && asset.marketPrice > 0) ? asset.marketPrice : ((parseFloat(asset.value) || 0) / (parseInt(asset.quantity) || 1));
+
+            asset.quantity = parsedQty;
+
+            if (asset.components && asset.components.length > 0) {
+                const compTotal = asset.components.reduce((s, c) => s + (parseFloat(c.price) || 0), 0);
+                asset.value = compTotal * asset.quantity;
+            } else if ((asset.accessories && asset.accessories.length > 0) || (asset.basePrice !== undefined && asset.basePrice > 0)) {
+                const accTotal = (asset.accessories || []).reduce((s, a) => s + (parseFloat(a.price) || 0), 0);
+                asset.value = ((parseFloat(asset.basePrice) || 0) + accTotal) * asset.quantity;
+            } else {
+                asset.marketPrice = unitPrice;
+                asset.value = unitPrice * asset.quantity;
+            }
+
+            const valInput = document.getElementById(`asset-val-${asset.id}`);
+            if (valInput && valInput.hasAttribute('readonly')) {
+                valInput.value = asset.value;
+            }
+
+            calculateAndUpdateUI();
+            return;
+        }
+    }
+}
+
+function findPhysicalAssetById(assetId) {
+    for (const cat of physicalAssetsData) {
+        const direct = (cat.items || []).find(a => a.id === assetId);
+        if (direct) return direct;
+        for (const sub of (cat.subcategories || [])) {
+            const subItem = (sub.items || []).find(a => a.id === assetId);
+            if (subItem) return subItem;
+        }
+    }
+    return null;
+}
+
+function toggleAssetFeature(assetId, feature) {
+    if (isBackgroundProcessActive) { alert("Action disabled while background processes are running."); return; }
+    const asset = findPhysicalAssetById(assetId);
+    if (!asset) return;
+
+    if (feature === 'parts') {
+        const currentlyOn = Boolean(asset.enablePartsList || (asset.components && asset.components.length > 0));
+        if (currentlyOn) {
+            asset.enablePartsList = false;
+            asset.components = [];
+        } else {
+            asset.enablePartsList = true;
+            asset.components = asset.components || [];
+        }
+    } else if (feature === 'accessories') {
+        const currentlyOn = Boolean(asset.enableAccessoriesList || (asset.accessories && asset.accessories.length > 0) || (asset.basePrice && asset.basePrice > 0));
+        if (currentlyOn) {
+            asset.enableAccessoriesList = false;
+            asset.accessories = [];
+            asset.basePrice = 0;
+        } else {
+            asset.enableAccessoriesList = true;
+            asset.accessories = asset.accessories || [];
+            if (!asset.basePrice && asset.value > 0) {
+                asset.basePrice = parseFloat(asset.value) || 0;
+            }
+        }
+    } else if (feature === 'card') {
+        asset.enableCardDetails = !Boolean(asset.enableCardDetails);
+    } else if (feature === 'graded') {
+        asset.isGradedCard = !Boolean(asset.isGradedCard);
+    } else if (feature === 'serial') {
+        const currentlyOn = Boolean(asset.enableSerialNumber || (asset.serialNumber && String(asset.serialNumber).trim() !== ''));
+        if (currentlyOn) {
+            asset.enableSerialNumber = false;
+            asset.serialNumber = '';
+        } else {
+            asset.enableSerialNumber = true;
+        }
+    }
+
+    renderPhysicalAssets();
+    calculateAndUpdateUI();
+}
+
+function createAssetItemHtml(asset, isSubcategory = false, isTradingCard = false, isGradedCard = false, isComputersComponents = false, isGunsSubcategory = false) {
+    const imgCount = asset.imageUrls ? asset.imageUrls.length : 0;
+    const viewBtnText = imgCount > 0 ? `Images (${imgCount})` : 'Images';
+
+    let imagesHtml = '';
+    if (imgCount > 0) {
+        imagesHtml = asset.imageUrls.map(url => `
+            <div class="relative group/img inline-block">
+                <img data-src="${url}" loading="lazy" decoding="async" onclick="openImageViewer('${url}')" class="h-24 w-24 object-cover rounded shadow-sm border border-gray-700/50 cursor-pointer hover:border-indigo-400 transition bg-gray-950" title="Click to enlarge">
+                <button onclick="deleteAssetImage('${asset.id}', '${url}')" class="delete-action-btn absolute top-1 right-1 bg-red-600 hover:bg-red-700 text-white rounded-full p-1 shadow opacity-0 group-hover/img:opacity-100 transition" title="Remove Image">
+                    <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                </button>
+            </div>
+        `).join('');
+    }
+
+    const subIndentClass = isSubcategory ? 'ml-3 sm:ml-4 border-l-2 border-l-indigo-500/30 pl-2' : '';
+
+    // Explicit toggles with clean data-driven fallback (no magic category/prefix wording)
+    const hasPartsList = Boolean(
+        asset.enablePartsList ||
+        (asset.components && asset.components.length > 0)
+    );
+    const hasAccessoriesList = Boolean(
+        asset.enableAccessoriesList ||
+        (asset.accessories && asset.accessories.length > 0)
+    );
+    const hasSerialNumber = Boolean(
+        asset.enableSerialNumber ||
+        (asset.serialNumber && String(asset.serialNumber).trim() !== '')
+    );
+    const hasCardDetails = Boolean(
+        asset.enableCardDetails ||
+        asset.cardSet || asset.cardNumber || asset.rarity || asset.grade
+    );
+    const showGradedField = Boolean(asset.isGradedCard || (asset.grade && String(asset.grade).trim() !== ''));
+
+    if (hasPartsList && asset.enablePartsList === undefined) asset.enablePartsList = true;
+    if (hasAccessoriesList && asset.enableAccessoriesList === undefined) asset.enableAccessoriesList = true;
+    if (hasSerialNumber && asset.enableSerialNumber === undefined) asset.enableSerialNumber = true;
+    if (hasCardDetails && asset.enableCardDetails === undefined) asset.enableCardDetails = true;
+
+    let cpcComponentsHtml = '';
+    if (hasPartsList) {
+        asset.components = asset.components || [];
+        let partsHtml = asset.components.map(comp => `
+            <div class="flex items-center space-x-1 bg-gray-900/80 p-1 rounded border border-brand-500/20">
+                <input type="text" value="${escapeHtml(comp.name)}" oninput="updateComponentData('${asset.id}', '${comp.id}', 'name', this.value)" class="w-full bg-transparent border-none text-[11px] text-gray-300 outline-none" placeholder="Part Name">
+                <div class="relative w-24 flex-shrink-0">
+                    <span class="absolute left-1.5 top-0.5 text-gray-500 text-[10px]">$</span>
+                    <input type="number" step="0.01" value="${comp.price}" oninput="updateComponentData('${asset.id}', '${comp.id}', 'price', this.value)" class="w-full bg-gray-800 border border-gray-700 rounded py-0.5 pl-4 pr-1 text-[11px] text-right text-gray-300 outline-none" placeholder="0">
+                </div>
+                <button onclick="deleteComponent('${asset.id}', '${comp.id}')" class="delete-action-btn text-gray-500 hover:text-red-400 transition px-1" title="Remove Part">
+                    <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                </button>
+            </div>
+        `).join('');
+
+        cpcComponentsHtml = `
+            <div class="mt-2 pt-2 border-t border-gray-700/50 text-[11px] px-1 space-y-1">
+                <div class="flex justify-between items-center">
+                    <span class="text-indigo-400 font-semibold">Itemized Parts List</span>
+                    <button onclick="addComponent('${asset.id}')" class="text-[10px] text-indigo-300 bg-indigo-500/25 hover:bg-indigo-500/40 px-1.5 py-0.5 rounded transition">+ Add Part</button>
+                </div>
+                <div class="space-y-1">${partsHtml}</div>
+            </div>
+        `;
+    }
+
+    let gunDetailsHtml = '';
+    if (hasAccessoriesList) {
+        asset.accessories = asset.accessories || [];
+        const accTotal = asset.accessories.reduce((sum, a) => sum + (parseFloat(a.price) || 0), 0);
+        if (asset.basePrice === undefined) asset.basePrice = 0;
+
+        let accHtml = asset.accessories.map(acc => `
+            <div class="flex items-center space-x-1 bg-gray-900/80 p-1 rounded border border-amber-500/20">
+                <input type="text" value="${escapeHtml(acc.name)}" oninput="updateAccessoryData('${asset.id}', '${acc.id}', 'name', this.value)" class="w-full bg-transparent border-none text-[11px] text-gray-300 outline-none" placeholder="Accessory Name">
+                <div class="relative w-24 flex-shrink-0">
+                    <span class="absolute left-1.5 top-0.5 text-gray-500 text-[10px]">$</span>
+                    <input type="number" step="0.01" value="${acc.price}" oninput="updateAccessoryData('${asset.id}', '${acc.id}', 'price', this.value)" class="w-full bg-gray-800 border border-gray-700 rounded py-0.5 pl-4 pr-1 text-[11px] text-right text-gray-300 outline-none" placeholder="0">
+                </div>
+                <button onclick="deleteAccessory('${asset.id}', '${acc.id}')" class="delete-action-btn text-gray-500 hover:text-red-400 transition px-1" title="Remove Accessory">
+                    <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                </button>
+            </div>
+        `).join('');
+
+        gunDetailsHtml = `
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-2 mt-2 pt-2 border-t border-gray-700/50 text-[11px] px-1">
+                <div class="flex flex-col">
+                    <span class="text-gray-500 mb-0.5">Base Price (Editable)</span>
+                    <div class="relative">
+                        <span class="absolute left-1.5 top-0.5 text-gray-500">$</span>
+                        <input type="number" step="0.01" value="${asset.basePrice}" oninput="updateGunBasePrice('${asset.id}', this.value)" class="w-full bg-gray-800 border border-gray-700 focus:border-brand-500 rounded py-0.5 pl-4 pr-1 outline-none text-gray-300" placeholder="0">
+                    </div>
+                </div>
+                <div class="flex flex-col">
+                    <span class="text-gray-500 mb-0.5">Accessories Total</span>
+                    <div class="relative">
+                        <span class="absolute left-1.5 top-0.5 text-gray-500">$</span>
+                        <span id="acc-total-${asset.id}" class="w-full bg-gray-800/50 border border-gray-700/50 rounded py-0.5 pl-4 pr-1 block text-amber-400 font-mono">${accTotal.toFixed(2)}</span>
+                    </div>
+                </div>
+            </div>
+            <div class="mt-2 pt-2 border-t border-gray-700/50 text-[11px] px-1 space-y-1">
+                <div class="flex justify-between items-center">
+                    <span class="text-amber-400 font-semibold">Accessory List</span>
+                    <button onclick="addAccessory('${asset.id}')" class="text-[10px] text-amber-300 bg-amber-500/25 hover:bg-amber-500/40 px-1.5 py-0.5 rounded transition">+ Add Accessory</button>
+                </div>
+                <div class="space-y-1">${accHtml}</div>
+            </div>
+        `;
+    }
+
+    let serialNumberHtml = '';
+    if (hasSerialNumber) {
+        serialNumberHtml = `
+            <div class="mt-2 pt-2 border-t border-gray-700/50 text-[11px] px-1 flex items-center gap-2">
+                <span class="text-gray-500 whitespace-nowrap">Serial Number</span>
+                <input type="text" value="${escapeHtml(asset.serialNumber || '')}" oninput="updateSerialNumber('${asset.id}', this.value)" class="w-full max-w-xs bg-gray-800 border border-gray-700 focus:border-brand-500 rounded px-1.5 py-0.5 outline-none text-gray-300 font-mono" placeholder="Serial #">
+            </div>
+        `;
+    }
+
+    let conditionOrGradeHtml = '';
+    if (showGradedField) {
+        conditionOrGradeHtml = `
+            <div class="flex flex-col">
+                <span class="text-gray-500 mb-0.5 flex items-center justify-between">
+                    <span>Grade</span>
+                    <button type="button" onclick="toggleAssetFeature('${asset.id}', 'graded')" class="text-[9px] text-brand-400 hover:underline">Raw?</button>
+                </span>
+                <input type="text" value="${escapeHtml(asset.grade || '')}" oninput="updateTradingCardData('${asset.id}', 'grade', this.value)" class="bg-gray-800 border border-gray-700 focus:border-brand-500 rounded px-1.5 py-0.5 outline-none text-gray-300" placeholder="e.g. PSA 10">
+            </div>
+        `;
+    } else if (hasCardDetails) {
+        conditionOrGradeHtml = `
+            <div class="flex flex-col">
+                <span class="text-gray-500 mb-0.5 flex items-center justify-between">
+                    <span>Condition</span>
+                    <button type="button" onclick="toggleAssetFeature('${asset.id}', 'graded')" class="text-[9px] text-brand-400 hover:underline">Graded?</button>
+                </span>
+                <input type="text" value="${escapeHtml(asset.condition || '')}" oninput="updateTradingCardData('${asset.id}', 'condition', this.value)" class="bg-gray-800 border border-gray-700 focus:border-brand-500 rounded px-1.5 py-0.5 outline-none text-gray-300" placeholder="Condition">
+            </div>
+        `;
+    }
+
+    let tradingCardHtml = '';
+    if (hasCardDetails) {
+        tradingCardHtml = `
+            <div class="grid grid-cols-2 md:grid-cols-5 gap-2 mt-2 pt-2 border-t border-gray-700/50 text-[11px] px-1">
+                <div class="flex flex-col">
+                    <span class="text-gray-500 mb-0.5">Set</span>
+                    <input type="text" value="${escapeHtml(asset.cardSet || '')}" oninput="updateTradingCardData('${asset.id}', 'cardSet', this.value)" class="bg-gray-800 border border-gray-700 focus:border-brand-500 rounded px-1.5 py-0.5 outline-none text-gray-300" placeholder="Set Name">
+                </div>
+                <div class="flex flex-col">
+                    <span class="text-gray-500 mb-0.5">Card #</span>
+                    <input type="text" value="${escapeHtml(asset.cardNumber || '')}" oninput="updateTradingCardData('${asset.id}', 'cardNumber', this.value)" class="bg-gray-800 border border-gray-700 focus:border-brand-500 rounded px-1.5 py-0.5 outline-none text-gray-300" placeholder="Card #">
+                </div>
+                <div class="flex flex-col">
+                    <span class="text-gray-500 mb-0.5">Rarity</span>
+                    <input type="text" value="${escapeHtml(asset.rarity || '')}" oninput="updateTradingCardData('${asset.id}', 'rarity', this.value)" class="bg-gray-800 border border-gray-700 focus:border-brand-500 rounded px-1.5 py-0.5 outline-none text-gray-300" placeholder="Rarity">
+                </div>
+                <div class="flex flex-col">
+                    <span class="text-gray-500 mb-0.5">Variance</span>
+                    <input type="text" value="${escapeHtml(asset.variance || '')}" oninput="updateTradingCardData('${asset.id}', 'variance', this.value)" class="bg-gray-800 border border-gray-700 focus:border-brand-500 rounded px-1.5 py-0.5 outline-none text-gray-300" placeholder="Holo, Reverse, etc">
+                </div>
+
+                ${conditionOrGradeHtml}
+
+                <div class="flex flex-col col-span-2 md:col-span-1">
+                    <span class="text-gray-500 mb-0.5">Mkt Price (Unit)</span>
+                    <div class="relative">
+                        <span class="absolute left-1.5 top-0.5 text-gray-500">$</span>
+                        <input type="number" step="0.01" value="${asset.marketPrice || 0}" oninput="updateTradingCardData('${asset.id}', 'marketPrice', this.value)" class="w-full bg-gray-800 border border-gray-700 focus:border-brand-500 rounded py-0.5 pl-4 pr-1 outline-none text-gray-300" placeholder="0">
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    const isLockedValue = hasCardDetails || hasPartsList || hasAccessoriesList;
+
+    let displayPrice = 0;
+    if (isLockedValue) {
+        displayPrice = asset.value || 0;
+    } else {
+        let mPrice = parseFloat(asset.marketPrice);
+        if (!isNaN(mPrice) && mPrice > 0) {
+            displayPrice = mPrice;
+        } else {
+            let aVal = parseFloat(asset.value) || 0;
+            let aQty = parseInt(asset.quantity) || 1;
+            displayPrice = Number((aVal / aQty).toFixed(2));
+        }
+    }
+
+    const uploadDisabledStr = isBackgroundProcessActive ? 'disabled' : '';
+    const uploadCursorClass = isBackgroundProcessActive ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:text-green-400';
+
+    return `
+        <div data-asset-id="${asset.id}" class="flex flex-col space-y-1.5 sm:space-y-1 group bg-gray-900/50 p-2 sm:p-1.5 rounded-lg border border-gray-700/50 ${subIndentClass}">
+            <!-- Desktop: Single Row | Mobile: Stacked Name & Inputs -->
+            <div class="flex flex-col sm:flex-row sm:items-center sm:space-x-1.5 w-full space-y-1.5 sm:space-y-0">
+                <div class="flex items-center space-x-1.5 w-full">
+                    <button onclick="deletePhysicalAsset('${asset.id}')" class="delete-action-btn text-gray-600 hover:text-red-400 opacity-75 lg:opacity-0 group-hover:opacity-100 transition px-1 flex-shrink-0" title="Delete Item">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                    </button>
+
+                    <input type="text" value="${escapeHtml(asset.name)}"
+                        oninput="updatePhysicalAssetName('${asset.id}', this.value)"
+                        class="w-full bg-transparent border-none rounded px-1 py-1 text-xs text-gray-200 outline-none font-medium truncate" placeholder="Item Name">
+                </div>
+
+                <div class="flex items-center justify-between sm:justify-end w-full sm:w-auto pl-6 sm:pl-0 gap-2 flex-shrink-0">
+                    <div class="flex items-center space-x-2">
+                        <div class="relative w-20 flex-shrink-0">
+                            <span class="absolute left-1.5 top-1 text-gray-500 text-[10px] uppercase font-bold sm:hidden">Qty</span>
+                            <input type="number" value="${asset.quantity || 1}" oninput="updateAssetQuantity('${asset.id}', this.value)" class="w-full bg-gray-800 border-transparent focus:border-brand-500 rounded py-1 pl-2 sm:pl-1 pr-1 text-xs text-gray-300 outline-none transition text-center font-mono" placeholder="1" title="Quantity">
+                        </div>
+
+                        <div class="relative w-28 flex-shrink-0">
+                            <span class="absolute left-1.5 top-1 text-gray-500 text-xs">$</span>
+                            <input type="number" id="asset-val-${asset.id}" 
+                                value="${displayPrice}"
+                                oninput="${isLockedValue ? '' : `updatePhysicalAssetValue('${asset.id}', this.value)`}"
+                                class="w-full ${isLockedValue ? 'bg-gray-800/50 text-gray-400 cursor-not-allowed border-transparent' : 'bg-gray-800 border-transparent focus:border-brand-500 text-gray-300'} rounded py-1 pl-4 pr-1 text-xs outline-none transition font-mono"
+                                ${isLockedValue ? 'readonly title="Total Value (Auto-calculated)"' : 'title="Unit Price"'} placeholder="0">
+                        </div>
+                    </div>
+
+                    <label class="${uploadCursorClass} asset-upload-label text-gray-500 transition px-1.5 flex-shrink-0" title="Upload Images">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
+                        <input type="file" multiple class="hidden asset-upload-input" accept="image/*" onchange="uploadAssetImages('${asset.id}', this.files)" ${uploadDisabledStr}>
+                    </label>
+                </div>
+            </div>
+
+            ${tradingCardHtml}
+            ${serialNumberHtml}
+            ${cpcComponentsHtml}
+            ${gunDetailsHtml}
+
+            <div class="flex flex-wrap items-center gap-2 w-full px-1 pl-6 pt-0.5">
+                ${imgCount > 0 ? `
+                <button id="toggle-img-${asset.id}" onclick="toggleAssetImage('${asset.id}')" class="text-[10px] font-semibold text-indigo-400 hover:text-indigo-300 transition flex items-center" title="Toggle Images">
+                    <svg class="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2,2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                    ${viewBtnText}
+                </button>` : ''}
+                <button type="button" onclick="toggleAssetFeature('${asset.id}', 'parts')" class="text-[10px] px-1.5 py-0.5 rounded border transition ${hasPartsList ? 'border-brand-400/60 bg-brand-500/15 text-brand-300' : 'border-gray-700/70 text-gray-500 hover:text-gray-200 hover:border-gray-600'}" title="Toggle Itemized Parts List">
+                    ${hasPartsList ? '✓ Parts List' : '+ Parts List'}
+                </button>
+                <button type="button" onclick="toggleAssetFeature('${asset.id}', 'accessories')" class="text-[10px] px-1.5 py-0.5 rounded border transition ${hasAccessoriesList ? 'border-amber-400/60 bg-amber-500/15 text-amber-300' : 'border-gray-700/70 text-gray-500 hover:text-gray-200 hover:border-gray-600'}" title="Toggle Base Price & Accessories">
+                    ${hasAccessoriesList ? '✓ Base + Accessories' : '+ Base + Accessories'}
+                </button>
+                <button type="button" onclick="toggleAssetFeature('${asset.id}', 'serial')" class="text-[10px] px-1.5 py-0.5 rounded border transition ${hasSerialNumber ? 'border-sky-400/60 bg-sky-500/15 text-sky-300' : 'border-gray-700/70 text-gray-500 hover:text-gray-200 hover:border-gray-600'}" title="Toggle Serial Number">
+                    ${hasSerialNumber ? '✓ Serial #' : '+ Serial #'}
+                </button>
+                <button type="button" onclick="toggleAssetFeature('${asset.id}', 'card')" class="text-[10px] px-1.5 py-0.5 rounded border transition ${hasCardDetails ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-300' : 'border-gray-700/70 text-gray-500 hover:text-gray-200 hover:border-gray-600'}" title="Toggle Trading Card Metadata">
+                    ${hasCardDetails ? '✓ Card Details' : '+ Card Details'}
+                </button>
+                <label class="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded border border-gray-700/70 text-gray-500 hover:text-gray-200 cursor-pointer select-none" title="Select for bulk action">
+                    <input type="checkbox" class="bb-bulk-cb accent-amber-500 cursor-pointer" ${typeof isBulkSelected === 'function' && isBulkSelected('asset', asset.id) ? 'checked' : ''} onchange="toggleBulkSelect('asset', '${asset.id}', this.checked)" />
+                    <span>Select</span>
+                </label>
+                <button type="button" onclick="openMoveAssetModal('${asset.id}')" class="text-[10px] px-1.5 py-0.5 rounded border border-gray-700/70 text-gray-500 hover:text-white hover:border-brand-400/60 transition" title="Move item to another category or subcategory">
+                    Move
+                </button>
+                <button type="button" onclick="duplicatePhysicalAsset('${asset.id}')" class="text-[10px] px-1.5 py-0.5 rounded border border-gray-700/70 text-gray-500 hover:text-white hover:border-gray-500 transition" title="Duplicate Asset">
+                    Duplicate
+                </button>
+                ${renderItemTagsHtml(asset.tags, 'asset', asset.id)}
+            </div>
+
+            <div id="img-container-${asset.id}" class="hidden w-full pt-2 mt-1 border-t border-gray-700/50 flex-wrap gap-2 justify-center bg-gray-900/60 rounded pb-2 px-2">
+                ${imagesHtml}
+            </div>
+        </div>
+    `;
+}
+
+function renderPhysicalAssets() {
+    const container = document.getElementById('physical-assets-list');
+    if (!container) return;
+    container.innerHTML = '';
+
+    const fmt = (num) => `$${num.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+
+    const assetSort = document.getElementById('asset-sort-select') ? document.getElementById('asset-sort-select').value : 'default';
+    const assetPhotoFilter = document.getElementById('asset-photo-filter') ? document.getElementById('asset-photo-filter').value : 'all';
+    const sortAssetList = (list) => {
+        if (assetSort === 'default') return list;
+        return [...list].sort((a, b) => {
+            if (assetSort === 'value-desc') return (parseFloat(b.value) || 0) - (parseFloat(a.value) || 0);
+            if (assetSort === 'value-asc') return (parseFloat(a.value) || 0) - (parseFloat(b.value) || 0);
+            if (assetSort === 'name-asc') return String(a.name || '').localeCompare(String(b.name || ''));
+            return 0;
+        });
+    };
+
+    physicalAssetsData.forEach(cat => {
+        const matchItem = (item) => {
+            const imgCount = item.imageUrls ? item.imageUrls.length : 0;
+            if (assetPhotoFilter === 'with' && imgCount === 0) return false;
+            if (assetPhotoFilter === 'without' && imgCount > 0) return false;
+            if (!assetSearchQuery) return true;
+            const query = assetSearchQuery;
+            if (String(item.name || '').toLowerCase().includes(query)) return true;
+            if (item.components && item.components.some(c => String(c.name || '').toLowerCase().includes(query))) return true;
+            if (item.accessories && item.accessories.some(a => String(a.name || '').toLowerCase().includes(query))) return true;
+            if (item.cardSet && String(item.cardSet).toLowerCase().includes(query)) return true;
+            if (item.cardNumber && String(item.cardNumber).toLowerCase().includes(query)) return true;
+            if (item.serialNumber && String(item.serialNumber).toLowerCase().includes(query)) return true;
+            if (Array.isArray(item.tags) && item.tags.join(' ').toLowerCase().includes(query)) return true;
+            return false;
+        };
+
+        const hasActiveFilter = Boolean(assetSearchQuery) || assetPhotoFilter !== 'all';
+        let catNameMatch = assetSearchQuery && assetPhotoFilter === 'all' && String(cat.name || '').toLowerCase().includes(assetSearchQuery);
+        let filteredCatItems = [];
+        let filteredSubcats = [];
+
+        if (catNameMatch) {
+            filteredCatItems = sortAssetList(cat.items);
+            filteredSubcats = cat.subcategories.map(sub => ({ ...sub, items: sortAssetList(sub.items) }));
+        } else {
+            filteredCatItems = sortAssetList(cat.items.filter(matchItem));
+
+            cat.subcategories.forEach(sub => {
+                let subNameMatch = assetSearchQuery && assetPhotoFilter === 'all' && String(sub.name || '').toLowerCase().includes(assetSearchQuery);
+                if (subNameMatch) {
+                    filteredSubcats.push({ ...sub, items: sortAssetList(sub.items) });
+                } else {
+                    let fItems = sortAssetList(sub.items.filter(matchItem));
+                    if (fItems.length > 0 || !hasActiveFilter) {
+                        filteredSubcats.push({ ...sub, items: fItems });
+                    }
+                }
+            });
+        }
+
+        if (hasActiveFilter && filteredCatItems.length === 0 && filteredSubcats.length === 0 && !catNameMatch) {
+            return;
+        }
+
+        const isCollapsed = hasActiveFilter ? false : cat.collapsed;
+        const isTradingCardsCategory = String(cat.name || '').trim().toLowerCase() === 'trading cards';
+        const parentIsGuns = String(cat.name || '').toLowerCase().includes('guns, accessories');
+        const parentIsEntertainment = String(cat.name || '').toLowerCase().includes('entertainment electronics');
+
+        let trueCatTotal = 0;
+        cat.items.forEach(a => trueCatTotal += (parseFloat(a.value) || 0));
+        cat.subcategories.forEach(s => s.items.forEach(a => trueCatTotal += (parseFloat(a.value) || 0)));
+
+        const catDiv = document.createElement('div');
+        catDiv.className = 'flex flex-col border border-gray-700/60 rounded-lg bg-gray-900/20 overflow-hidden';
+
+        const chevronSvg = isCollapsed
+            ? `<svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>`
+            : `<svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>`;
+
+        catDiv.innerHTML = `
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between p-2.5 bg-gray-800/60 border-b ${isCollapsed ? 'border-transparent' : 'border-gray-700/60'} gap-2">
+                <div class="flex items-center space-x-1.5 min-w-0 flex-1 w-full">
+                    <button onclick="toggleAssetCategory('${cat.id}')" class="focus:outline-none hover:bg-gray-700 p-1 rounded transition flex-shrink-0">
+                        ${chevronSvg}
+                    </button>
+                    <input type="text" value="${escapeHtml(cat.name)}" oninput="updateAssetCategory('${cat.id}', this.value)" class="bg-transparent border-none text-sm font-bold text-gray-200 outline-none w-full focus:ring-1 focus:ring-brand-500 rounded px-1 truncate" placeholder="Category Name">
+                </div>
+                <div class="flex items-center justify-between sm:justify-end w-full sm:w-auto gap-2 pt-1 sm:pt-0 border-t sm:border-t-0 border-gray-700/40">
+                    <div class="flex items-center px-2.5 sm:border-r sm:border-gray-700/50 flex-shrink-0">
+                        <span id="cat-total-${cat.id}" class="text-xs font-mono text-amber-400 font-bold">${fmt(trueCatTotal)}</span>
+                    </div>
+                    <div class="flex items-center space-x-1 flex-shrink-0">
+                        <button onclick="addPhysicalAsset('${cat.id}')" class="text-[10px] font-semibold text-amber-400 bg-amber-400/10 hover:bg-amber-400/20 px-2 py-1 rounded transition whitespace-nowrap">+ Item</button>
+                        <button onclick="addAssetSubCategory('${cat.id}')" class="text-[10px] font-semibold text-indigo-400 bg-indigo-400/10 hover:bg-indigo-400/20 px-2 py-1 rounded transition whitespace-nowrap">+ Sub</button>
+                        <button onclick="deleteAssetCategory('${cat.id}')" class="delete-action-btn text-gray-500 hover:text-red-400 transition ml-1 px-1 flex-shrink-0" title="Delete Category">
+                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        `;
+
+        if (!isCollapsed) {
+            const itemsContainer = document.createElement('div');
+            itemsContainer.className = 'p-2.5 space-y-2 bg-gray-900/10';
+
+            if (filteredCatItems.length === 0 && filteredSubcats.length === 0) {
+                itemsContainer.innerHTML = `<div class="text-xs text-gray-500 italic p-2 text-center">No items or sub-categories match your search.</div>`;
+            }
+
+            if (filteredCatItems.length > 0) {
+                const limitKey = `cat_${cat.id}`;
+                window._bbListLimits = window._bbListLimits || {};
+                const curLimit = assetSearchQuery ? filteredCatItems.length : (window._bbListLimits[limitKey] || 40);
+                const slice = filteredCatItems.slice(0, curLimit);
+                let batchHtml = slice.map(asset => createAssetItemHtml(asset, false, isTradingCardsCategory, false, false, false)).join('');
+                if (filteredCatItems.length > curLimit) {
+                    const rem = filteredCatItems.length - curLimit;
+                    const step = Math.min(40, rem);
+                    batchHtml += `<div class="flex gap-2">
+                        <button type="button" onclick="window._bbListLimits=window._bbListLimits||{};window._bbListLimits['${limitKey}']=${curLimit + 40};renderPhysicalAssets()" class="flex-1 py-1.5 text-xs text-brand-300 hover:text-white bg-gray-800/70 hover:bg-gray-800 border border-gray-700/60 rounded transition">Show ${step} more (${rem} remaining)</button>
+                        <button type="button" onclick="window._bbListLimits=window._bbListLimits||{};window._bbListLimits['${limitKey}']=${filteredCatItems.length};renderPhysicalAssets()" class="px-3 py-1.5 text-xs text-gray-400 hover:text-white bg-gray-900 hover:bg-gray-800 border border-gray-700/60 rounded transition">Show All</button>
+                    </div>`;
+                }
+                itemsContainer.insertAdjacentHTML('beforeend', batchHtml);
+            }
+
+            filteredSubcats.forEach(subcat => {
+                const subCatDiv = document.createElement('div');
+                subCatDiv.className = 'flex flex-col border border-gray-700/50 rounded-lg bg-gray-800/30 overflow-hidden mt-2';
+
+                const subIsCollapsed = assetSearchQuery ? false : subcat.collapsed;
+                const subName = String(subcat.name || '').trim().toLowerCase();
+                const isGradedCardsSubcategory = isTradingCardsCategory && subName === 'graded cards';
+                const isComputersComponentsSubcategory = parentIsEntertainment && subName === 'computers and components';
+                const isGunsSubcategory = parentIsGuns && subName === 'guns';
+
+                const subChevronSvg = subIsCollapsed
+                    ? `<svg class="w-3.5 h-3.5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>`
+                    : `<svg class="w-3.5 h-3.5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>`;
+
+                let csvImportHtml = '';
+                if (isTradingCardsCategory) {
+                    csvImportHtml = `
+                        <label class="cursor-pointer text-[10px] font-semibold text-green-400 bg-green-400/10 hover:bg-green-400/20 px-1.5 py-1 rounded transition whitespace-nowrap" title="Import Collectr CSV">
+                            + CSV
+                            <input type="file" accept=".csv" class="hidden" onchange="importCollectrCSV('${cat.id}', '${subcat.id}', this)">
+                        </label>
+                    `;
+                }
+
+                let trueSubCatTotal = 0;
+                const originalSubCat = cat.subcategories.find(orig => orig.id === subcat.id);
+                if (originalSubCat) {
+                    originalSubCat.items.forEach(a => trueSubCatTotal += (parseFloat(a.value) || 0));
+                }
+
+                subCatDiv.innerHTML = `
+                    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between p-2 bg-gray-800/80 border-b ${subIsCollapsed ? 'border-transparent' : 'border-gray-700/50'} gap-2">
+                        <div class="flex items-center justify-between sm:justify-start space-x-1 min-w-0 flex-1 w-full">
+                            <div class="flex items-center space-x-1 min-w-0 flex-1">
+                                <button onclick="toggleAssetSubCategory('${cat.id}', '${subcat.id}')" class="focus:outline-none hover:bg-gray-700 p-0.5 rounded transition flex-shrink-0">
+                                    ${subChevronSvg}
+                                </button>
+                                <input type="text" value="${escapeHtml(subcat.name)}" oninput="updateAssetSubCategory('${cat.id}', '${subcat.id}', this.value)" class="bg-transparent border-none text-xs font-semibold text-gray-300 outline-none w-full focus:ring-1 focus:ring-brand-500 rounded px-1 truncate" placeholder="Sub-category Name">
+                            </div>
+                            <button onclick="deleteAssetSubCategory('${cat.id}', '${subcat.id}')" class="delete-action-btn text-gray-500 hover:text-red-400 transition px-1 flex-shrink-0" title="Delete Sub-category">
+                                <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                            </button>
+                        </div>
+                        <div class="flex items-center justify-between sm:justify-end w-full sm:w-auto gap-2 pt-1 sm:pt-0 border-t sm:border-t-0 border-gray-700/40">
+                            <div class="flex items-center px-2 sm:border-x sm:border-gray-700/50 flex-shrink-0">
+                                <span id="subcat-total-${subcat.id}" class="text-[11px] font-mono text-indigo-400 font-bold">${fmt(trueSubCatTotal)}</span>
+                            </div>
+                            <div class="flex items-center space-x-1 flex-shrink-0">
+                                ${csvImportHtml}
+                                <button onclick="addPhysicalAsset('${cat.id}', '${subcat.id}')" class="text-[10px] font-semibold text-indigo-400 bg-indigo-400/10 hover:bg-indigo-400/20 px-2 py-1 rounded transition whitespace-nowrap">+ Item</button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+
+                if (!subIsCollapsed) {
+                    const subItemsContainer = document.createElement('div');
+                    subItemsContainer.className = 'p-2 space-y-2 bg-gray-900/20';
+
+                    if (subcat.items.length === 0) {
+                        subItemsContainer.innerHTML = `<div class="text-[10px] text-gray-500 italic p-1 text-center">No items here.</div>`;
+                    } else {
+                        const subLimitKey = `sub_${subcat.id}`;
+                        const subShowAll = Boolean(assetSearchQuery || (window._bbExpandedLists && window._bbExpandedLists[subLimitKey]));
+                        const subSlice = subShowAll ? subcat.items : subcat.items.slice(0, 60);
+                        let subBatchHtml = subSlice.map(asset => createAssetItemHtml(asset, true, isTradingCardsCategory, isGradedCardsSubcategory, isComputersComponentsSubcategory, isGunsSubcategory)).join('');
+                        if (!subShowAll && subcat.items.length > 60) {
+                            subBatchHtml += `<button type="button" onclick="window._bbExpandedLists=window._bbExpandedLists||{};window._bbExpandedLists['${subLimitKey}']=true;renderPhysicalAssets()" class="w-full py-1.5 text-xs text-brand-300 hover:text-white bg-gray-800/70 hover:bg-gray-800 border border-gray-700/60 rounded transition">Show all ${subcat.items.length} items (${subcat.items.length - 60} more)</button>`;
+                        }
+                        subItemsContainer.innerHTML = subBatchHtml;
+                    }
+
+                    subCatDiv.appendChild(subItemsContainer);
+                }
+
+                itemsContainer.appendChild(subCatDiv);
+            });
+
+            catDiv.appendChild(itemsContainer);
+        }
+        container.appendChild(catDiv);
+    });
+    toggleBackgroundLocks(isBackgroundProcessActive);
+}
+function updateTradingCardData(itemId, field, val) {
+    for (const cat of physicalAssetsData) {
+        let asset = cat.items.find(a => a.id === itemId);
+        let found = false;
+
+        if (asset) found = true;
+
+        if (!found) {
+            for (const subCat of cat.subcategories) {
+                asset = subCat.items.find(a => a.id === itemId);
+                if (asset) { found = true; break; }
+            }
+        }
+
+        if (found && asset) {
+            if (field === 'quantity') asset.quantity = parseInt(val) || 1;
+            else if (field === 'marketPrice') asset.marketPrice = parseFloat(val) || 0;
+            else asset[field] = val;
+
+            if (field === 'quantity' || field === 'marketPrice') {
+                asset.value = (asset.quantity || 1) * (asset.marketPrice || 0);
+            }
+
+            calculateAndUpdateUI();
+            return;
+        }
+    }
+}
+
+async function uploadPurchaseImages(id, files) {
+    if (isBackgroundProcessActive) {
+        alert("Image uploading is disabled while a background task is running.");
+        return;
+    }
+    if (!files || files.length === 0) return;
+    setSyncStatus("Uploading images...");
+
+    const formData = new FormData();
+    for (let i = 0; i < files.length; i++) {
+        formData.append("files", files[i]);
+    }
+
+    try {
+        const res = await apiFetch(`/api/purchases/${id}/images`, {
+            method: 'POST',
+            body: formData
+        });
+        const data = await res.json();
+
+        if (data.status === 'success') {
+            const p = purchasesData.find(x => x.id === id);
+            if (p) {
+                p.imageUrls = p.imageUrls || [];
+                p.imageUrls.unshift(...data.image_urls);
+                calculateAndUpdateUI();
+                renderPurchases();
+                setSyncStatus("Images Uploaded");
+            }
+        }
+    } catch (error) {
+        console.warn(error);
+        setSyncStatus("Upload Failed", true);
+    }
+}
+
+async function deletePurchaseImage(purchaseId, imageUrl) {
+    if (isBackgroundProcessActive) { alert("Action disabled while background processes are running."); return; }
+    showConfirmModal("Delete Image", "Are you sure you want to permanently remove this image?", async () => {
+        setSyncStatus("Removing image...");
+        try {
+            const res = await apiFetch(`/api/purchases/${purchaseId}/images?image_url=${encodeURIComponent(imageUrl)}`, {
+                method: 'DELETE'
+            });
+            const data = await res.json();
+
+            if (data.status === 'success') {
+                const p = purchasesData.find(x => x.id === purchaseId);
+                if (p) {
+                    p.imageUrls = (p.imageUrls || []).filter(u => u !== imageUrl);
+                }
+                renderPurchases();
+                setSyncStatus("Image Removed");
+            } else {
+                setSyncStatus("Removal Failed", true);
+            }
+        } catch (error) {
+            console.error("Error removing purchase image:", error);
+            setSyncStatus("Removal Failed", true);
+        }
+    });
+}
+
+
+
+function updatePhysicalAssetName(itemId, nameVal) {
+    for (const cat of physicalAssetsData) {
+        let asset = cat.items.find(a => a.id === itemId);
+        if (!asset) {
+            for (const sub of cat.subcategories) {
+                asset = sub.items.find(a => a.id === itemId);
+                if (asset) break;
+            }
+        }
+        if (asset) {
+            asset.name = nameVal;
+            if (typeof scheduleBackgroundSync === 'function') scheduleBackgroundSync();
+            return;
+        }
+    }
+}
+
+function updatePhysicalAssetValue(itemId, val) {
+    for (const cat of physicalAssetsData) {
+        let asset = cat.items.find(a => a.id === itemId);
+        let found = false;
+
+        if (asset) {
+            found = true;
+        } else {
+            for (const sub of cat.subcategories) {
+                asset = sub.items.find(a => a.id === itemId);
+                if (asset) { found = true; break; }
+            }
+        }
+        if (found && asset) {
+            asset.marketPrice = parseFloat(val) || 0;
+            asset.value = asset.marketPrice * (asset.quantity || 1);
+            calculateAndUpdateUI();
+            return;
+        }
+    }
+}
+
+function bulkDeleteImages(urls) {
+    if (!urls || urls.length === 0) return;
+    apiFetch('/api/cleanup_images', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageUrls: urls })
+    }).catch(console.error);
+}
+
+async function pruneOrphanedImages() {
+    if (!confirm("Are you sure you want to scan for and delete all orphaned images?")) return;
+    setSyncStatus("Initiating image prune...");
+    try {
+        const res = await apiFetch('/api/prune_orphaned_images', { method: 'POST' });
+        const data = await res.json();
+
+        if (data.status === 'started') {
+            checkUploadStatus();
+        } else {
+            setSyncStatus(data.message || "Task Already Running", true);
+        }
+    } catch (error) {
+        console.error("Prune error:", error);
+        setSyncStatus("Prune Failed", true);
+    }
+}
+
+async function deleteAssetImage(assetId, imageUrl) {
+    if (isBackgroundProcessActive) { alert("Action disabled while background processes are running."); return; }
+    showConfirmModal("Delete Image", "Are you sure you want to permanently remove this image?", async () => {
+        setSyncStatus("Removing image...");
+        try {
+            const res = await apiFetch(`/api/assets/${assetId}/images?image_url=${encodeURIComponent(imageUrl)}`, {
+                method: 'DELETE'
+            });
+            const data = await res.json();
+
+            if (data.status === 'success') {
+                for (const cat of physicalAssetsData) {
+                    let asset = cat.items.find(a => a.id === assetId);
+                    if (!asset) {
+                        for (const sub of cat.subcategories) {
+                            asset = sub.items.find(a => a.id === assetId);
+                            if (asset) break;
+                        }
+                    }
+                    if (asset) {
+                        asset.imageUrls = (asset.imageUrls || []).filter(u => u !== imageUrl);
+                        break;
+                    }
+                }
+                renderPhysicalAssets();
+                setSyncStatus("Image Removed");
+            } else {
+                setSyncStatus("Removal Failed", true);
+            }
+        } catch (error) {
+            console.error("Error removing image:", error);
+            setSyncStatus("Removal Failed", true);
+        }
+    });
+}
+
+async function importCollectrCSV(catId, subCatId, inputElem) {
+    const file = inputElem.files[0];
+    if (!file) return;
+    if (isBackgroundProcessActive) {
+        alert("Action disabled while background processes are running.");
+        return;
+    }
+    setSyncStatus("Importing CSV...");
+
+    const formData = new FormData();
+    formData.append("file", file);
+
+    try {
+        const res = await apiFetch(`/api/parse_csv`, {
+            method: 'POST',
+            body: formData
+        });
+        const data = await res.json();
+
+        if (data.status === 'success' && data.items) {
+            const cat = physicalAssetsData.find(c => c.id === catId);
+            if (cat) {
+                const subCat = cat.subcategories.find(s => s.id === subCatId);
+                if (subCat) {
+
+                    data.items.forEach(newItem => {
+                        const makeKey = (item) => [
+                            String(item.cardSet || "").trim().toLowerCase(),
+                            String(item.cardNumber || "").trim().toLowerCase(),
+                            String(item.rarity || "").trim().toLowerCase(),
+                            String(item.variance || "").trim().toLowerCase(),
+                            String(item.condition || item.grade || "").trim().toLowerCase()
+                        ].join("|");
+
+                        const newKey = makeKey(newItem);
+                        let matchedExistingItem = subCat.items.find(existing => makeKey(existing) === newKey);
+
+                        if (matchedExistingItem) {
+                            matchedExistingItem.quantity = newItem.quantity || 1;
+                            matchedExistingItem.marketPrice = newItem.marketPrice || 0;
+                            matchedExistingItem.value = newItem.value || 0;
+                        } else {
+                            subCat.items.unshift(newItem);
+                        }
+                    });
+
+                    subCat.collapsed = false;
+                    calculateAndUpdateUI();
+                    renderPhysicalAssets();
+                }
+            }
+            setSyncStatus("CSV Imported");
+        } else {
+            setSyncStatus("CSV Import Failed", true);
+            alert("Import Error: " + (data.message || "Unknown error processing CSV headers."));
+        }
+    } catch (error) {
+        console.error("CSV Parse Error:", error);
+        setSyncStatus("CSV Import Failed", true);
+        alert("Network or Server error while importing the CSV file.");
+    }
+    inputElem.value = '';
+}
+
+function addAssetCategory() {
+    window.openSection('content-assets', 'icon-assets');
+    clearSearch('asset');
+    physicalAssetsData.unshift({ id: 'cat_' + Date.now().toString(), name: 'New Category', collapsed: false, subcategories: [], items: [] });
+    renderPhysicalAssets();
+    calculateAndUpdateUI();
+}
+
+function updateAssetCategory(catId, value) {
+    const cat = physicalAssetsData.find(c => c.id === catId);
+    if (cat) {
+        cat.name = value;
+        if (typeof scheduleBackgroundSync === 'function') scheduleBackgroundSync();
+    }
+}
+
+function deleteAssetCategory(catId) {
+    if (isBackgroundProcessActive) { alert("Action disabled while background processes are running."); return; }
+    showConfirmModal("Delete Category", "Are you sure you want to delete this category? All items inside will be permanently lost.", () => {
+        const cat = physicalAssetsData.find(c => c.id === catId);
+        if (cat) {
+            let urlsToTrash = [];
+            cat.items.forEach(a => { if (a.imageUrls) urlsToTrash.push(...a.imageUrls); });
+            cat.subcategories.forEach(s => {
+                s.items.forEach(a => { if (a.imageUrls) urlsToTrash.push(...a.imageUrls); });
+            });
+            bulkDeleteImages(urlsToTrash);
+        }
+
+        physicalAssetsData = physicalAssetsData.filter(c => c.id !== catId);
+        renderPhysicalAssets();
+        calculateAndUpdateUI();
+    });
+}
+
+function toggleAssetCategory(catId) {
+    const cat = physicalAssetsData.find(c => c.id === catId);
+    if (cat) {
+        cat.collapsed = !cat.collapsed;
+        renderPhysicalAssets();
+    }
+}
+
+function addAssetSubCategory(catId) {
+    clearSearch('asset');
+    const cat = physicalAssetsData.find(c => c.id === catId);
+    if (cat) {
+        cat.subcategories.unshift({ id: 'sub_' + Date.now().toString(), name: 'New Sub-Category', collapsed: false, items: [] });
+        cat.collapsed = false;
+        renderPhysicalAssets();
+        calculateAndUpdateUI();
+    }
+}
+
+function updateAssetSubCategory(catId, subCatId, value) {
+    const cat = physicalAssetsData.find(c => c.id === catId);
+    if (cat) {
+        const subCat = cat.subcategories.find(s => s.id === subCatId);
+        if (subCat) {
+            subCat.name = value;
+            calculateAndUpdateUI();
+        }
+    }
+}
+
+function deleteAssetSubCategory(catId, subCatId) {
+    if (isBackgroundProcessActive) { alert("Action disabled while background processes are running."); return; }
+    showConfirmModal("Delete Sub-Category", "Are you sure you want to delete this sub-category? All items inside will be permanently lost.", () => {
+        const cat = physicalAssetsData.find(c => c.id === catId);
+        if (cat) {
+            const subCat = cat.subcategories.find(s => s.id === subCatId);
+            if (subCat) {
+                let urlsToTrash = [];
+                subCat.items.forEach(a => { if (a.imageUrls) urlsToTrash.push(...a.imageUrls); });
+                bulkDeleteImages(urlsToTrash);
+            }
+
+            cat.subcategories = cat.subcategories.filter(s => s.id !== subCatId);
+            renderPhysicalAssets();
+            calculateAndUpdateUI();
+        }
+    });
+}
+
+function toggleAssetSubCategory(catId, subCatId) {
+    const cat = physicalAssetsData.find(c => c.id === catId);
+    if (cat) {
+        const subCat = cat.subcategories.find(s => s.id === subCatId);
+        if (subCat) {
+            subCat.collapsed = !subCat.collapsed;
+            renderPhysicalAssets();
+        }
+    }
+}
+
+function addPhysicalAsset(catId, subCatId = null) {
+    clearSearch('asset');
+    const cat = physicalAssetsData.find(c => c.id === catId);
+    if (cat) {
+        if (subCatId) {
+            const subCat = cat.subcategories.find(s => s.id === subCatId);
+            if (subCat) {
+                subCat.items.unshift({ id: 'ast_' + Date.now().toString(), name: 'Item', value: 0, imageUrls: [], driveImageUrls: [], components: [], accessories: [], serialNumber: '', basePrice: 0, quantity: 1, marketPrice: 0 });
+                subCat.collapsed = false;
+            }
+        } else {
+            cat.items.unshift({ id: 'ast_' + Date.now().toString(), name: 'Item', value: 0, imageUrls: [], driveImageUrls: [], components: [], accessories: [], serialNumber: '', basePrice: 0, quantity: 1, marketPrice: 0 });
+            cat.collapsed = false;
+        }
+        renderPhysicalAssets();
+        calculateAndUpdateUI();
+    }
+}
+
+function deletePhysicalAsset(itemId) {
+    if (isBackgroundProcessActive) { alert("Action disabled while background processes are running."); return; }
+    for (const cat of physicalAssetsData) {
+        let idx = cat.items.findIndex(a => a.id === itemId);
+        if (idx !== -1) {
+            const asset = cat.items.splice(idx, 1)[0];
+            renderPhysicalAssets();
+            calculateAndUpdateUI();
+            if (typeof showUndoToast === 'function') {
+                showUndoToast(
+                    `Deleted "${asset.name || 'Asset'}"`,
+                    () => {
+                        cat.items.splice(Math.min(idx, cat.items.length), 0, asset);
+                        renderPhysicalAssets();
+                        calculateAndUpdateUI();
+                    },
+                    () => {
+                        if (asset.imageUrls && asset.imageUrls.length > 0) bulkDeleteImages(asset.imageUrls);
+                    }
+                );
+            } else if (asset.imageUrls && asset.imageUrls.length > 0) {
+                bulkDeleteImages(asset.imageUrls);
+            }
+            return;
+        }
+        for (const subCat of cat.subcategories) {
+            idx = subCat.items.findIndex(a => a.id === itemId);
+            if (idx !== -1) {
+                const asset = subCat.items.splice(idx, 1)[0];
+                renderPhysicalAssets();
+                calculateAndUpdateUI();
+                if (typeof showUndoToast === 'function') {
+                    showUndoToast(
+                        `Deleted "${asset.name || 'Asset'}"`,
+                        () => {
+                            subCat.items.splice(Math.min(idx, subCat.items.length), 0, asset);
+                            renderPhysicalAssets();
+                            calculateAndUpdateUI();
+                        },
+                        () => {
+                            if (asset.imageUrls && asset.imageUrls.length > 0) bulkDeleteImages(asset.imageUrls);
+                        }
+                    );
+                } else if (asset.imageUrls && asset.imageUrls.length > 0) {
+                    bulkDeleteImages(asset.imageUrls);
+                }
+                return;
+            }
+        }
+    }
+}
+
+async function uploadAssetImages(id, files) {
+    if (isBackgroundProcessActive) {
+        alert("Image uploading is disabled while a background task is running.");
+        return;
+    }
+    if (!files || files.length === 0) return;
+    setSyncStatus("Uploading images...");
+
+    const formData = new FormData();
+    for (let i = 0; i < files.length; i++) {
+        formData.append("files", files[i]);
+    }
+
+    try {
+        const res = await apiFetch(`/api/assets/${id}/images`, {
+            method: 'POST',
+            body: formData
+        });
+        const data = await res.json();
+
+        if (data.status === 'success') {
+            let found = false;
+            for (const cat of physicalAssetsData) {
+                let asset = cat.items.find(a => a.id === id);
+                if (asset) {
+                    asset.imageUrls = asset.imageUrls || [];
+                    asset.imageUrls.unshift(...data.image_urls);
+                    found = true;
+                    break;
+                }
+                for (const sub of cat.subcategories) {
+                    let subAsset = sub.items.find(a => a.id === id);
+                    if (subAsset) {
+                        subAsset.imageUrls = subAsset.imageUrls || [];
+                        subAsset.imageUrls.unshift(...data.image_urls);
+                        found = true;
+                        break;
+                    }
+                }
+                if (found) break;
+            }
+
+            if (found) {
+                calculateAndUpdateUI();
+                renderPhysicalAssets();
+                setSyncStatus("Images Uploaded");
+            }
+        }
+    } catch (error) {
+        console.warn(error);
+        setSyncStatus("Upload Failed", true);
+    }
+}
+
+
+
+function renderAccounts() {
+    const container = document.getElementById('accounts-list');
+    if(!container) return;
+    container.innerHTML = '';
+
+    const filtered = accountsData.filter(a => !accountSearchQuery || String(a.name || '').toLowerCase().includes(accountSearchQuery));
+
+    filtered.forEach(acc => {
+        acc.history.sort((a, b) => new Date(b.date) - new Date(a.date));
+        const current = acc.history.length > 0 ? acc.history[0] : null;
+        const previous = acc.history.length > 1 ? acc.history[1] : null;
+
+        const balFmt = current ? `$${current.balance.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}` : '$0.00';
+        const dateStr = current ? `Last Logged: ${current.date}` : 'No history yet';
+
+        let deltaHtml = '';
+        if (current && previous) {
+            const delta = current.balance - previous.balance;
+            const isPos = delta >= 0;
+            const val = Math.abs(delta).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+            deltaHtml = `<span class="text-[10px] font-semibold ${isPos ? 'text-green-400' : 'text-red-400'}">${isPos ? '+' : '-'}$${val}</span>`;
+        }
+
+        const today = getTodayStr();
+        const row = document.createElement('div');
+        row.className = 'bg-gray-900/40 p-2.5 rounded-lg border border-gray-700/50 flex flex-col space-y-2 group';
+        row.innerHTML = `
+            <div class="flex items-center justify-between w-full">
+                <div class="flex items-center space-x-2 min-w-0 flex-1 pr-2">
+                    <button onclick="deleteAccount('${acc.id}')" class="delete-action-btn text-gray-600 hover:text-red-400 opacity-75 lg:opacity-0 group-hover:opacity-100 transition px-1 flex-shrink-0" title="Delete">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"></path></svg>
+                    </button>
+                    <input type="text" value="${escapeHtml(acc.name)}"
+                        oninput="updateAccountName('${acc.id}', this.value)"
+                        class="bg-transparent font-medium text-white border-b border-transparent hover:border-gray-600 focus:border-brand-500 focus:border-brand-500 outline-none text-sm w-full placeholder-gray-600 truncate" placeholder="Acc Name">
+                </div>
+                <div class="flex items-center space-x-2 flex-shrink-0">
+                    <span class="font-mono text-gray-200 text-sm font-semibold">${balFmt}</span>
+                    ${deltaHtml}
+                </div>
+            </div>
+            
+            <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between w-full px-1 text-[11px] text-gray-400 border-t border-gray-800/60 pt-2 gap-2">
+                <span class="text-gray-400 font-mono text-[10px] sm:text-[11px]">${dateStr}</span>
+                <div class="flex items-center space-x-1.5 w-full sm:w-auto justify-start">
+                    <div class="relative flex items-center w-32">
+                        <input type="text" id="acc-date-${acc.id}" value="${today}" placeholder="YYYY-MM-DD"
+                            onchange="commitHybridDate(this)"
+                            class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-2 pr-6 text-xs text-gray-300 font-mono focus:border-brand-500 outline-none" title="Type date (YYYY-MM-DD or MM/DD/YYYY) or click calendar">
+                        <input type="date" value="${today}" tabindex="-1"
+                            onchange="syncHybridDateFromPicker(this)"
+                            class="sr-only pointer-events-none">
+                        <button type="button" onclick="openHybridDatePicker(this)" class="absolute right-1.5 text-gray-400 hover:text-brand-300 p-0.5" title="Open date picker">
+                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                        </button>
+                    </div>
+                    <div class="relative w-24">
+                        <span class="absolute left-1.5 top-1 text-gray-500 text-xs">$</span>
+                        <input type="number" id="acc-bal-${acc.id}" class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-4 pr-1 text-xs text-gray-300 focus:border-brand-500 outline-none font-mono" placeholder="Bal">
+                    </div>
+                    <button onclick="logAccountBalance('${acc.id}')" class="bg-brand-600/20 hover:bg-brand-600/40 text-purple-400 border border-purple-500/30 px-2.5 py-1 rounded text-xs font-semibold transition whitespace-nowrap">Log</button>
+                </div>
+            </div>
+        `;
+        container.appendChild(row);
+    });
+    toggleBackgroundLocks(isBackgroundProcessActive);
+}
+
+function addAccount() {
+    window.openSection('content-accounts', 'icon-accounts');
+    clearSearch('account');
+    accountsData.unshift({ id: Date.now().toString(), name: 'Account', history: [] });
+    renderAccounts();
+    calculateAndUpdateUI();
+}
+
+function updateAccountName(id, name) {
+    const acc = accountsData.find(a => a.id === id);
+    if(acc) {
+        acc.name = name;
+        if (typeof scheduleBackgroundSync === 'function') scheduleBackgroundSync();
+    }
+}
+
+function logAccountBalance(id) {
+    const dateVal = document.getElementById(`acc-date-${id}`).value;
+    const balVal = parseFloat(document.getElementById(`acc-bal-${id}`).value);
+
+    if (dateVal && !isNaN(balVal)) {
+        const acc = accountsData.find(a => a.id === id);
+        if (acc) {
+            const existing = acc.history.find(h => h.date === dateVal);
+            if (existing) {
+                existing.balance = balVal;
+            } else {
+                acc.history.push({ date: dateVal, balance: balVal });
+            }
+            document.getElementById(`acc-bal-${id}`).value = '';
+            renderAccounts();
+            calculateAndUpdateUI();
+        }
+    }
+}
+
+function deleteAccount(id) {
+    if (isBackgroundProcessActive) { alert("Action disabled while background processes are running."); return; }
+    const idx = accountsData.findIndex(a => a.id === id);
+    if (idx === -1) return;
+    const removed = accountsData.splice(idx, 1)[0];
+    renderAccounts();
+    calculateAndUpdateUI();
+    if (typeof showUndoToast === 'function') {
+        showUndoToast(`Deleted account "${removed.name || 'Account'}"`, () => {
+            accountsData.splice(Math.min(idx, accountsData.length), 0, removed);
+            renderAccounts();
+            calculateAndUpdateUI();
+        });
+    }
+}
+
+function renderLists() {
+    ['needs', 'wants', 'debts', 'yearly'].forEach(category => {
+        const container = document.getElementById(`${category}-list`);
+        if(!container) return;
+        container.innerHTML = '';
+
+        const filtered = expenseData[category].filter(item => {
+            if (!expenseSearchQuery) return true;
+            const tagStr = (Array.isArray(item.tags) ? item.tags : []).join(' ').toLowerCase();
+            return String(item.name || '').toLowerCase().includes(expenseSearchQuery) || tagStr.includes(expenseSearchQuery);
+        });
+
+        filtered.forEach(item => {
+            const hasTags = Array.isArray(item.tags) && item.tags.length > 0;
+            const row = document.createElement('div');
+            row.className = 'flex flex-col group bg-gray-900/40 rounded p-1 border border-transparent hover:border-gray-700/50';
+            row.innerHTML = `
+                <div class="flex items-center space-x-1">
+                    <button onclick="deleteItem('${category}', '${item.id}')" class="delete-action-btn text-gray-600 hover:text-red-400 opacity-75 lg:opacity-0 group-hover:opacity-100 transition px-0.5 flex-shrink-0" title="Delete">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                    </button>
+                    <button type="button" onclick="duplicateExpenseItem('${category}', '${item.id}')" class="text-gray-600 hover:text-brand-300 opacity-75 lg:opacity-0 group-hover:opacity-100 transition px-0.5 flex-shrink-0" title="Duplicate">
+                        <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
+                    </button>
+                    <button type="button" onclick="openTagPrompt('expense', '${item.id}', '${category}')" class="text-[10px] font-mono text-gray-600 hover:text-brand-300 opacity-75 lg:opacity-0 group-hover:opacity-100 transition px-0.5 flex-shrink-0" title="Add #tag">#</button>
+
+                    <input type="text" value="${escapeHtml(item.name)}"
+                        oninput="updateItem('${category}', '${item.id}', 'name', this.value)"
+                        class="w-full bg-transparent border-none rounded px-1 text-xs text-gray-300 outline-none placeholder-gray-600" placeholder="Item">
+
+                    ${category === 'yearly'
+                        ? `<select onchange="updateItem('${category}', '${item.id}', 'renewalMonth', this.value)" class="bg-transparent text-[10px] text-gray-500 hover:text-gray-200 outline-none cursor-pointer flex-shrink-0 w-12" title="Renewal Month">
+                            <option value="">Mo</option>
+                            ${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'].map((m, idx) => `<option value="${idx+1}" ${Number(item.renewalMonth) === idx+1 ? 'selected' : ''}>${m}</option>`).join('')}
+                           </select>`
+                        : `<input type="number" min="1" max="31" value="${item.dueDay || ''}" onchange="updateItem('${category}', '${item.id}', 'dueDay', this.value)" class="w-9 bg-transparent text-[10px] text-center text-gray-500 hover:text-gray-200 font-mono outline-none flex-shrink-0" placeholder="Day" title="Monthly Due Day (1-31)">`
+                    }
+
+                    <div class="relative w-24 flex-shrink-0">
+                        <span class="absolute left-1.5 top-0.5 text-gray-500 text-xs">$</span>
+                        <input type="number" step="0.01" value="${item.amount}"
+                            oninput="updateItem('${category}', '${item.id}', 'amount', this.value)"
+                            class="w-full bg-gray-800 border border-transparent focus:border-brand-500 rounded py-0.5 pl-4 pr-1.5 text-xs text-right text-gray-300 outline-none" placeholder="0">
+                    </div>
+                </div>
+                ${hasTags ? `<div class="flex flex-wrap items-center gap-1 pl-6 pt-1">${renderItemTagsHtml(item.tags, 'expense', item.id, category, false)}</div>` : ''}
+            `;
+            container.appendChild(row);
+        });
+    });
+    toggleBackgroundLocks(isBackgroundProcessActive);
+}
+
+function updateItem(category, id, field, value) {
+    const item = expenseData[category].find(i => i.id === id);
+    if (item) {
+        if (field === 'amount') {
+            item[field] = parseFloat(value) || 0;
+            calculateAndUpdateUI();
+        } else if (field === 'dueDay' || field === 'renewalMonth') {
+            const parsed = parseInt(value);
+            item[field] = (!isNaN(parsed) && parsed > 0) ? parsed : null;
+            if (typeof scheduleBackgroundSync === 'function') scheduleBackgroundSync();
+        } else {
+            item[field] = value;
+            if (typeof scheduleBackgroundSync === 'function') scheduleBackgroundSync();
+        }
+        if (typeof renderUpcomingRenewals === 'function') renderUpcomingRenewals();
+    }
+}
+
+function addItem(category) {
+    window.openSection('content-expenses', 'icon-expenses');
+    clearSearch('expense');
+    expenseData[category].unshift({ id: Date.now().toString(), name: 'Item', amount: 0 });
+    renderLists();
+    calculateAndUpdateUI();
+}
+
+function deleteItem(category, id) {
+    if (isBackgroundProcessActive) { alert("Action disabled while background processes are running."); return; }
+    const list = expenseData[category];
+    if (!list) return;
+    const idx = list.findIndex(item => item.id === id);
+    if (idx === -1) return;
+    const removed = list.splice(idx, 1)[0];
+    renderLists();
+    calculateAndUpdateUI();
+    if (typeof showUndoToast === 'function') {
+        showUndoToast(`Deleted "${removed.name || 'Expense'}"`, () => {
+            list.splice(Math.min(idx, list.length), 0, removed);
+            renderLists();
+            calculateAndUpdateUI();
+        });
+    }
+}
+
+
+
+function calculateAndUpdateUI() {
+    if (!isInitializing) setSyncStatus("Typing...");
+
+    const fmt = (num) => `$${num.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+    const getVal = (id) => parseFloat(document.getElementById(id)?.value) || 0;
+    const getStr = (id) => document.getElementById(id)?.value || "";
+
+    const yearlySalary = getVal('yearly-salary');
+    const stipend = getVal('stipend');
+
+    let taxRate = getVal('tax-rate');
+    if (taxRate > 100) {
+        taxRate = 100;
+        document.getElementById('tax-rate').value = 100;
+    }
+
+    const limit401k = getVal('limit-401k');
+    const limitIra = getVal('limit-ira');
+
+    const grossMonthly = yearlySalary / 12;
+    const totalGrossMonthly = grossMonthly + stipend;
+
+    let val401k = getVal('401k-value');
+    let deduction401k = 0;
+    if (getStr('401k-type') === "percentage") {
+        if (val401k > 100) {
+            val401k = 100;
+            document.getElementById('401k-value').value = 100;
+        }
+        deduction401k = grossMonthly * (val401k / 100);
+    } else {
+        if (val401k > grossMonthly) {
+            val401k = parseFloat(grossMonthly.toFixed(2));
+            if (document.getElementById('401k-value').value != val401k) document.getElementById('401k-value').value = val401k;
+        }
+        deduction401k = val401k;
+    }
+
+    let valIra = getVal('ira-value');
+    let iraType = getStr('ira-type');
+
+    let iraDeduction = 0;
+    let annualIra = 0;
+    let rawAnnualIra = 0;
+
+    let maxIraDollar = Math.max(0, grossMonthly - deduction401k);
+    let maxIraPercent = grossMonthly > 0 ? (maxIraDollar / grossMonthly) * 100 : 0;
+
+    if (iraType === "lumpsum") {
+        rawAnnualIra = iraLumpSumsData
+            .filter(item => (item.taxYear || ACTIVE_TAX_YEAR) === ACTIVE_TAX_YEAR)
+            .reduce((sum, item) => sum + (parseFloat(item.amount) || 0), 0);
+        annualIra = Math.min(rawAnnualIra, limitIra);
+
+        iraDeduction = 0;
+
+        const row = document.getElementById('ira-monthly-row');
+        if (row) row.classList.add('hidden');
+
+        const finRow = document.getElementById('ira-financial-row');
+        if (finRow) finRow.classList.remove('hidden');
+
+        const finLump = document.getElementById('financial-ira-lumpsum');
+        if (finLump) finLump.textContent = `-${fmt(rawAnnualIra)}`;
+
+    } else {
+        if (iraType === "percentage") {
+            if (valIra > maxIraPercent) {
+                valIra = parseFloat(maxIraPercent.toFixed(2));
+                if (document.getElementById('ira-value').value != valIra) document.getElementById('ira-value').value = valIra;
+            }
+            iraDeduction = grossMonthly * (valIra / 100);
+        } else {
+            if (valIra > maxIraDollar) {
+                valIra = parseFloat(maxIraDollar.toFixed(2));
+                if (document.getElementById('ira-value').value != valIra) document.getElementById('ira-value').value = valIra;
+            }
+            iraDeduction = valIra;
+        }
+        rawAnnualIra = iraDeduction * 12;
+        annualIra = Math.min(rawAnnualIra, limitIra);
+
+        const row = document.getElementById('ira-monthly-row');
+        if (row) row.classList.remove('hidden');
+
+        const finRow = document.getElementById('ira-financial-row');
+        if (finRow) finRow.classList.add('hidden');
+    }
+
+    const taxCategory401k = getStr('401k-tax-type');
+    const taxCategoryIra = getStr('ira-tax-type');
+
+    let taxableIncome = grossMonthly;
+    if (taxCategory401k === "traditional") taxableIncome -= deduction401k;
+    if (taxCategoryIra === "traditional") taxableIncome -= (annualIra / 12);
+    taxableIncome = Math.max(0, taxableIncome);
+
+    const taxes = taxableIncome * (taxRate / 100);
+
+    const baselineNetIncome = Math.max(0, totalGrossMonthly - deduction401k - taxes);
+    let valSavings = getVal('savings-value');
+    let savingsDeduction = 0;
+    let maxSavingsDollar = Math.max(0, baselineNetIncome - iraDeduction);
+    let maxSavingsPercent = baselineNetIncome > 0 ? (maxSavingsDollar / baselineNetIncome) * 100 : 0;
+
+    if (getStr('savings-type') === "percentage") {
+        if (valSavings > maxSavingsPercent) {
+            valSavings = parseFloat(maxSavingsPercent.toFixed(2));
+            if (document.getElementById('savings-value').value != valSavings) document.getElementById('savings-value').value = valSavings;
+        }
+        savingsDeduction = baselineNetIncome * (valSavings / 100);
+    } else {
+        if (valSavings > maxSavingsDollar) {
+            valSavings = parseFloat(maxSavingsDollar.toFixed(2));
+            if (document.getElementById('savings-value').value != valSavings) document.getElementById('savings-value').value = valSavings;
+        }
+        savingsDeduction = valSavings;
+    }
+
+    const calcTotal = (list) => list.reduce((sum, item) => sum + item.amount, 0);
+    const totalExpenses = calcTotal(expenseData.needs) + calcTotal(expenseData.wants) + calcTotal(expenseData.debts);
+    const totalYearlyExpenses = calcTotal(expenseData.yearly);
+
+    const baselineRemainingBalance = baselineNetIncome - iraDeduction - savingsDeduction - totalExpenses;
+
+    const annual401k = deduction401k * 12;
+
+    let excess401k = Math.max(0, annual401k - limit401k);
+    let excessIra = Math.max(0, rawAnnualIra - limitIra);
+
+    let excess401kTaxed = excess401k;
+    if (taxCategory401k === "traditional") {
+        excess401kTaxed = excess401k * (1 - (taxRate / 100));
+    }
+
+    let excessIraTaxed = excessIra;
+    if (taxCategoryIra === "traditional") {
+        excessIraTaxed = excessIra * (1 - (taxRate / 100));
+    }
+
+    let yearlyRemaining = (baselineRemainingBalance * 12) + excess401kTaxed;
+    if (iraType === "lumpsum") {
+        yearlyRemaining -= rawAnnualIra;
+    } else {
+        yearlyRemaining += excessIraTaxed;
+    }
+
+    yearlyRemaining -= totalYearlyExpenses;
+
+    const cappedYearly401k = Math.min(annual401k, limit401k);
+    const cappedYearlyIra = Math.min(annualIra, limitIra);
+
+    let totalAccounts = 0;
+    accountsData.forEach(acc => {
+        if(acc.history.length > 0) {
+            acc.history.sort((a, b) => new Date(b.date) - new Date(a.date));
+            totalAccounts += acc.history[0].balance;
+        }
+    });
+
+    let totalCreditCards = 0;
+    creditCardsData.forEach(cc => {
+        totalCreditCards += (cc.balance || 0);
+    });
+
+    let totalAssets = 0;
+    physicalAssetsData.forEach(cat => {
+        let catTotal = 0;
+
+        cat.items.forEach(asset => {
+            totalAssets += parseFloat(asset.value) || 0;
+            catTotal += parseFloat(asset.value) || 0;
+        });
+
+        cat.subcategories.forEach(subcat => {
+            let subCatTotal = 0;
+            subcat.items.forEach(asset => {
+                totalAssets += parseFloat(asset.value) || 0;
+                subCatTotal += parseFloat(asset.value) || 0;
+            });
+            catTotal += subCatTotal;
+
+            const subCatEl = document.getElementById(`subcat-total-${subcat.id}`);
+            if (subCatEl) subCatEl.textContent = fmt(subCatTotal);
+        });
+
+        const catEl = document.getElementById(`cat-total-${cat.id}`);
+        if (catEl) catEl.textContent = fmt(catTotal);
+    });
+
+    const totalNetWorth = totalAccounts + totalAssets - totalCreditCards;
+
+    // --- DOM UPDATES ---
+    document.getElementById('sum-gross').textContent = fmt(grossMonthly);
+    document.getElementById('sum-stipend').textContent = `+${fmt(stipend)}`;
+    document.getElementById('sum-taxes').textContent = `-${fmt(taxes)}`;
+    document.getElementById('sum-401k').textContent = `-${fmt(deduction401k)}`;
+    document.getElementById('sum-net').textContent = fmt(baselineNetIncome);
+    document.getElementById('sum-ira').textContent = `-${fmt(iraDeduction)}`;
+    document.getElementById('sum-savings').textContent = `-${fmt(savingsDeduction)}`;
+    document.getElementById('sum-expenses').textContent = `-${fmt(totalExpenses)}`;
+
+    const yearYearlyExpensesEl = document.getElementById('year-yearly-expenses');
+    if (yearYearlyExpensesEl) {
+        yearYearlyExpensesEl.textContent = `-${fmt(totalYearlyExpenses)}/yr`;
+    }
+
+    const remEl = document.getElementById('sum-remaining');
+    remEl.textContent = fmt(baselineRemainingBalance);
+    remEl.className = `text-sm font-bold tracking-tight ${baselineRemainingBalance < 0 ? 'text-red-400' : 'text-white'}`;
+
+    document.getElementById('year-gross').textContent = `${fmt(grossMonthly * 12)}/yr`;
+    document.getElementById('year-stipend').textContent = `+${fmt(stipend * 12)}/yr`;
+    document.getElementById('year-taxes').textContent = `-${fmt(taxes * 12)}/yr`;
+    document.getElementById('year-401k').textContent = `-${fmt(cappedYearly401k)}/yr`;
+    document.getElementById('year-net').textContent = `${fmt(baselineNetIncome * 12)}/yr`;
+
+    if (iraType === "lumpsum") {
+        document.getElementById('year-ira').textContent = `-${fmt(rawAnnualIra)}/yr`;
+    } else {
+        document.getElementById('year-ira').textContent = `-${fmt(cappedYearlyIra)}/yr`;
+    }
+
+    document.getElementById('year-savings').textContent = `${fmt(savingsDeduction * 12)}/yr`;
+    document.getElementById('year-expenses').textContent = `-${fmt(totalExpenses * 12)}/yr`;
+
+    const yearlyBal = document.getElementById('sum-yearly-remaining');
+    yearlyBal.textContent = fmt(yearlyRemaining);
+    yearlyBal.className = `text-sm font-bold tracking-tight ${yearlyRemaining < 0 ? 'text-red-400' : 'text-indigo-400'}`;
+
+    document.getElementById('sum-accounts-subtotal').textContent = fmt(totalAccounts);
+    document.getElementById('sum-creditcards-subtotal').textContent = fmt(totalCreditCards);
+    document.getElementById('sum-assets-subtotal').textContent = fmt(totalAssets);
+
+    const netWorthBal = document.getElementById('sum-net-worth');
+    netWorthBal.textContent = fmt(totalNetWorth);
+    netWorthBal.className = `text-xs font-bold tracking-tight ${totalNetWorth < 0 ? 'text-red-400' : 'text-purple-400'}`;
+
+    const rolloverAlert = document.getElementById('rollover-alert');
+    if (excess401k > 0 || excessIra > 0) {
+        rolloverAlert.classList.remove('hidden');
+        document.getElementById('excess-401k-val').textContent = fmt(excess401k);
+        document.getElementById('excess-ira-val').textContent = fmt(excessIra);
+    } else {
+        rolloverAlert.classList.add('hidden');
+    }
+    // --- QUICK CALCULATION WIDGET UPDATES ---
+    const updateQuickCalc = (prefix) => {
+        const qGross = document.getElementById(prefix + '-gross-monthly');
+        const qTax = document.getElementById(prefix + '-annual-tax');
+        const q401k = document.getElementById(prefix + '-401k-contrib');
+        const qIra = document.getElementById(prefix + '-ira-contrib');
+        const qSav = document.getElementById(prefix + '-savings-contrib');
+
+        if (qGross) qGross.textContent = fmt(grossMonthly);
+        if (qTax) qTax.textContent = `-${fmt(taxes * 12)}`;
+        if (q401k) q401k.textContent = `${fmt(deduction401k)} / ${fmt(cappedYearly401k)}`;
+        if (qIra) {
+            let iraMonthlyDisplay = iraType === 'lumpsum' ? 0 : iraDeduction;
+            let iraAnnualDisplay = iraType === 'lumpsum' ? rawAnnualIra : cappedYearlyIra;
+            qIra.textContent = `${fmt(iraMonthlyDisplay)} / ${fmt(iraAnnualDisplay)}`;
+        }
+        if (qSav) qSav.textContent = `${fmt(savingsDeduction)} / ${fmt(savingsDeduction * 12)}`;
+    };
+
+    updateQuickCalc('quick');
+    updateQuickCalc('condensed');
+
+    // --- CARD HEADER TOTALS UPDATES ---
+    const needsSum = calcTotal(expenseData.needs);
+    const wantsSum = calcTotal(expenseData.wants);
+    const debtsSum = calcTotal(expenseData.debts);
+    const yearlySum = calcTotal(expenseData.yearly);
+
+    if (document.getElementById('subtotal-needs')) document.getElementById('subtotal-needs').textContent = `(${fmt(needsSum)})`;
+if (document.getElementById('subtotal-wants')) document.getElementById('subtotal-wants').textContent = `(${fmt(wantsSum)})`;
+if (document.getElementById('subtotal-debts')) document.getElementById('subtotal-debts').textContent = `(${fmt(debtsSum)})`;
+if (document.getElementById('subtotal-yearly')) document.getElementById('subtotal-yearly').textContent = `(${fmt(yearlySum)})`;
+
+if (document.getElementById('card-total-expenses')) document.getElementById('card-total-expenses').textContent = `${fmt(totalExpenses)}/mo`;
+if (document.getElementById('inline-monthly-expenses')) document.getElementById('inline-monthly-expenses').textContent = `${fmt(totalExpenses)}/mo`;
+if (document.getElementById('inline-yearly-expenses')) document.getElementById('inline-yearly-expenses').textContent = `${fmt(totalYearlyExpenses)}/yr`;
+
+if (document.getElementById('card-total-accounts')) document.getElementById('card-total-accounts').textContent = fmt(totalAccounts);
+if (document.getElementById('card-total-creditcards')) document.getElementById('card-total-creditcards').textContent = fmt(totalCreditCards);
+if (document.getElementById('card-total-assets')) document.getElementById('card-total-assets').textContent = fmt(totalAssets);
+
+    if (document.getElementById('card-total-accounts')) document.getElementById('card-total-accounts').textContent = fmt(totalAccounts);
+    if (document.getElementById('card-total-creditcards')) document.getElementById('card-total-creditcards').textContent = fmt(totalCreditCards);
+    if (document.getElementById('card-total-assets')) document.getElementById('card-total-assets').textContent = fmt(totalAssets);
+
+    // --- TOP SECTION SNAPSHOT BANNER UPDATES ---
+
+    if (document.getElementById('banner-expenses')) document.getElementById('banner-expenses').textContent = `${fmt(totalExpenses)}/mo`;
+    if (document.getElementById('banner-yearly')) document.getElementById('banner-yearly').textContent = `${fmt(yearlySum)}/yr`;
+    if (document.getElementById('banner-accounts')) document.getElementById('banner-accounts').textContent = fmt(totalAccounts);
+    if (document.getElementById('banner-credit')) document.getElementById('banner-credit').textContent = fmt(totalCreditCards);
+    if (document.getElementById('banner-assets')) document.getElementById('banner-assets').textContent = fmt(totalAssets);
+
+    // --- RETIREMENT PROJECTIONS (Instant Frontend Calculation) ---
+    const retCurrentAge = parseInt(document.getElementById('ret-current-age')?.value) || 30;
+    const retTargetAge = parseInt(document.getElementById('ret-target-age')?.value) || 65;
+    const retReturnRate401k = parseFloat(document.getElementById('ret-return-rate-401k')?.value) || 7.0;
+    const retReturnRateIra = parseFloat(document.getElementById('ret-return-rate-ira')?.value) || 7.0;
+    const retStart401k = parseFloat(document.getElementById('ret-start-401k')?.value) || 0;
+    const retStartIra = parseFloat(document.getElementById('ret-start-ira')?.value) || 0;
+
+    let retEmpMatchLimitEl = document.getElementById('ret-employer-match-limit');
+    let retEmployerMatchLimit = parseFloat(retEmpMatchLimitEl?.value) || 0;
+    if (retEmployerMatchLimit > 100) {
+        retEmployerMatchLimit = 100;
+        if (retEmpMatchLimitEl) retEmpMatchLimitEl.value = 100;
+    }
+    const retEmployerMatchRate = parseFloat(document.getElementById('ret-employer-match-rate')?.value) || 0;
+
+    const retEnableGrowth = document.getElementById('ret-enable-growth')?.checked || false;
+    const retSalaryGrowth = parseFloat(document.getElementById('ret-salary-growth')?.value) || 2.0;
+
+    let retCurrentSalary = parseFloat(document.getElementById('ret-current-salary')?.value) || 0;
+    let baseSalary = (retCurrentSalary === 0) ? (grossMonthly * 12.0) : retCurrentSalary;
+
+    let ret401kContribEl = document.getElementById('ret-401k-contrib');
+    let ret401kContrib = parseFloat(ret401kContribEl?.value) || 0;
+    const ret401kType = document.getElementById('ret-401k-type')?.value || 'percentage';
+    const ret401kFreq = document.getElementById('ret-401k-freq')?.value || 'monthly';
+
+    let retIraContribEl = document.getElementById('ret-ira-contrib');
+    let retIraContrib = parseFloat(retIraContribEl?.value) || 0;
+    const retIraType = document.getElementById('ret-ira-type')?.value || 'flat';
+    const retIraFreq = document.getElementById('ret-ira-freq')?.value || 'yearly';
+
+    const getPeriods = (f) => {
+        if (f === 'weekly') return 52;
+        if (f === 'biweekly') return 26;
+        if (f === 'yearly') return 1;
+        return 12;
+    };
+
+    const p401k = getPeriods(ret401kFreq);
+    const pIra = getPeriods(retIraFreq);
+
+    // UI Validations
+    if (ret401kType === 'percentage' && ret401kContrib > 100) {
+        ret401kContrib = 100;
+        if (ret401kContribEl) ret401kContribEl.value = 100;
+    } else if (ret401kType === 'flat') {
+        let max401kFlat = parseFloat((baseSalary / p401k).toFixed(2));
+        if (ret401kContrib > max401kFlat) {
+            ret401kContrib = max401kFlat;
+            if (ret401kContribEl) ret401kContribEl.value = max401kFlat;
+        }
+    }
+
+    if (retIraType === 'percentage' && retIraContrib > 100) {
+        retIraContrib = 100;
+        if (retIraContribEl) retIraContribEl.value = 100;
+    } else if (retIraType === 'flat') {
+        let maxIraFlat = parseFloat((baseSalary / pIra).toFixed(2));
+        if (retIraContrib > maxIraFlat) {
+            retIraContrib = maxIraFlat;
+            if (retIraContribEl) retIraContribEl.value = maxIraFlat;
+        }
+    }
+
+    const getAnnualAmount = (contrib, type, freq) => {
+        let p = getPeriods(freq);
+        if (type === 'percentage') {
+            return (baseSalary * (Math.min(contrib, 100) / 100.0));
+        } else {
+            return contrib * p;
+        }
+    };
+
+    let annual401kTotal = getAnnualAmount(ret401kContrib, ret401kType, ret401kFreq);
+    let annualIraTotal = getAnnualAmount(retIraContrib, retIraType, retIraFreq);
+
+    if (annual401kTotal + annualIraTotal > baseSalary) {
+        let allowedIraAnnual = Math.max(0, baseSalary - annual401kTotal);
+        if (retIraType === 'percentage') {
+            retIraContrib = baseSalary > 0 ? (allowedIraAnnual / baseSalary) * 100 : 0;
+            if (retIraContribEl) retIraContribEl.value = parseFloat(retIraContrib.toFixed(2));
+        } else {
+            retIraContrib = parseFloat((allowedIraAnnual / pIra).toFixed(2));
+            if (retIraContribEl) retIraContribEl.value = retIraContrib;
+        }
+    }
+
+    // Show from starting age up to target age - 1 (inclusive of starting year)
+    const yearsToGrow = Math.max(0, (retTargetAge - 1) - retCurrentAge);
+    const annualReturnDec401k = retReturnRate401k / 100.0;
+    const annualReturnDecIra = retReturnRateIra / 100.0;
+
+    let fv401k = retStart401k;
+    let fvIra = retStartIra;
+
+    let cum401kEmployee = retStart401k;
+    let cum401kEmployer = 0.0;
+    let cumIra = retStartIra;
+
+    let currentSalaryProj = baseSalary;
+    const growthRate = retEnableGrowth ? (retSalaryGrowth / 100.0) : 0.0;
+
+    const r401k = p401k > 0 ? annualReturnDec401k / p401k : 0;
+    const rIra = pIra > 0 ? annualReturnDecIra / pIra : 0;
+
+    let instantTimeline = [];
+
+    for (let yr = 0; yr <= yearsToGrow; yr++) {
+        let gross401kInterval = currentSalaryProj / p401k;
+        let annualMatchLimit = currentSalaryProj * (retEmployerMatchLimit / 100.0);
+        let intervalMatchLimit = annualMatchLimit / p401k;
+
+        // Reset the IRS allowed limits at the start of each year
+        let remaining401kLimit = limit401k;
+        let remainingIraLimit = limitIra;
+
+        for (let i = 0; i < p401k; i++) {
+            let m401k = (ret401kType === "percentage")
+                ? gross401kInterval * (Math.min(ret401kContrib, 100) / 100.0)
+                : Math.min(ret401kContrib, gross401kInterval);
+
+            // Cap the contribution to whatever is left in the annual limit
+            m401k = Math.min(m401k, remaining401kLimit);
+            remaining401kLimit -= m401k;
+
+            let mMatch = Math.min(m401k, intervalMatchLimit) * (retEmployerMatchRate / 100.0);
+
+            cum401kEmployee += m401k;
+            cum401kEmployer += mMatch;
+            fv401k = (fv401k + m401k + mMatch) * (1 + r401k);
+        }
+
+        let grossIraInterval = currentSalaryProj / pIra;
+        for (let i = 0; i < pIra; i++) {
+            let mIra = (retIraType === "percentage")
+                ? grossIraInterval * (Math.min(retIraContrib, 100) / 100.0)
+                : Math.min(retIraContrib, grossIraInterval);
+
+            // Cap the contribution to whatever is left in the annual limit
+            mIra = Math.min(mIra, remainingIraLimit);
+            remainingIraLimit -= mIra;
+
+            cumIra += mIra;
+            fvIra = (fvIra + mIra) * (1 + rIra);
+        }
+
+        let totalBal = fv401k + fvIra;
+        let returns401k = Math.max(0, fv401k - cum401kEmployee - cum401kEmployer);
+        let returnsIra = Math.max(0, fvIra - cumIra);
+
+        instantTimeline.push({
+            age: retCurrentAge + yr,
+            balance_401k: fv401k,
+            balance_ira: fvIra,
+            total: totalBal,
+            employee_401k: cum401kEmployee,
+            employer_401k: cum401kEmployer,
+            ira_contrib: cumIra,
+            returns_401k: returns401k,
+            returns_ira: returnsIra
+        });
+
+        currentSalaryProj *= (1 + growthRate);
+    }
+
+    const el401 = document.getElementById('proj-val-401k');
+    const elIra = document.getElementById('proj-val-ira');
+    const elTot = document.getElementById('proj-val-total');
+
+    if (el401) el401.textContent = fmt(fv401k);
+    if (elIra) elIra.textContent = fmt(fvIra);
+    if (elTot) elTot.textContent = fmt(fv401k + fvIra);
+
+    updateRetirementChart(instantTimeline);
+
+    renderPurchaseTotals();
+    updateNetWorthChart();
+
+    if (!isInitializing && safeToSync) {
+        scheduleBackgroundSync();
+    }
+}
+
+// --- GLOBAL INPUT EVENT LISTENER ---
+// Replaces the old `#input-container` listener so inputs in the right sidebar (Retirement Projections) also trigger reactive updates instantly.
+document.addEventListener('input', (e) => {
+    // Ignore preview-only sandboxes, bulk checkboxes, and modal search inputs
+    if (e.target && (
+        (e.target.classList && e.target.classList.contains('bb-bulk-cb')) ||
+        (e.target.closest && e.target.closest('#bb-ret-sandbox, #bb-debt-planner, #bb-savings-goals-card, #bb-cmd-overlay, #bb-attach-overlay, #bb-convert-pur-overlay'))
+    )) return;
+
+    // Ignore input events from specific elements that handle their own states
+    if(e.target.id && (
+        e.target.id.startsWith('acc-date') ||
+        e.target.id.startsWith('acc-bal') ||
+        e.target.id.startsWith('pur-date') ||
+        e.target.id.startsWith('cc-') ||
+        e.target.id.endsWith('-search') ||
+        e.target.id === 'auth-password' ||
+        e.target.id.startsWith('cp-')
+    )) return;
+
+    // Ignore file uploads & text-only inputs (each text input schedules its own lightweight background sync)
+    if (e.target.type === 'file' || e.target.type === 'text') return;
+
+    if (e.target.id === 'tax-rate' && e.target.value > 100) e.target.value = 100;
+
+    if (e.target.id === 'limit-401k' || e.target.id === 'limit-ira') {
+        if (!limitsData[ACTIVE_TAX_YEAR]) {
+            limitsData[ACTIVE_TAX_YEAR] = { '401k': 24500, 'ira': 7500 };
+        }
+        limitsData[ACTIVE_TAX_YEAR]['401k'] = parseFloat(document.getElementById('limit-401k').value) || 0;
+        limitsData[ACTIVE_TAX_YEAR].ira = parseFloat(document.getElementById('limit-ira').value) || 0;
+    }
+
+    const fields = ['401k', 'ira', 'savings'];
+    const activeId = e.target.id || '';
+
+    if (fields.some(f => activeId === `${f}-value` || activeId === `${f}-type`)) {
+        let activeValEl = null;
+
+        if (activeId.endsWith('-value') && document.getElementById(activeId.replace('-value', '-type')).value === 'percentage') {
+            activeValEl = e.target;
+        } else if (activeId.endsWith('-type') && e.target.value === 'percentage') {
+            activeValEl = document.getElementById(activeId.replace('-type', '-value'));
+        }
+
+        if (activeValEl) {
+            let otherSum = 0;
+            fields.forEach(f => {
+                const valEl = document.getElementById(`${f}-value`);
+                const typeEl = document.getElementById(`${f}-type`);
+                if (typeEl && typeEl.value === 'percentage' && valEl && valEl.id !== activeValEl.id) {
+                    otherSum += (parseFloat(valEl.value) || 0);
+                }
+            });
+
+            let currentVal = parseFloat(activeValEl.value) || 0;
+            if (otherSum + currentVal > 100) {
+                activeValEl.value = Math.max(0, 100 - otherSum);
+            }
+        }
+    }
+
+    calculateAndUpdateUI();
+});
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', checkAuthentication);
+} else {
+    checkAuthentication();
+}
+
+window.toggleSection = function(contentId, iconId) {
+    const content = document.getElementById(contentId);
+    const icon = document.getElementById(iconId);
+    const summary = document.getElementById(contentId + '-summary');
+    const shortName = contentId.replace('content-', '');
+    const headerTotals = document.getElementById('header-totals-' + shortName);
+    if (!content || !icon) return;
+
+    if (content.classList.contains('hidden')) {
+        content.classList.remove('hidden');
+        icon.classList.remove('-rotate-90');
+        if (summary) summary.classList.add('hidden');
+        if (headerTotals) headerTotals.classList.add('hidden');
+    } else {
+        content.classList.add('hidden');
+        icon.classList.add('-rotate-90');
+        if (summary) summary.classList.remove('hidden');
+        if (headerTotals) headerTotals.classList.remove('hidden');
+    }
+};
+
+window.openSection = function(contentId, iconId) {
+    const content = document.getElementById(contentId);
+    const icon = document.getElementById(iconId);
+    const summary = document.getElementById(contentId + '-summary');
+    if (!content || !icon) return;
+
+    if (content.classList.contains('hidden')) {
+        content.classList.remove('hidden');
+        icon.classList.remove('-rotate-90');
+        if (summary) summary.classList.add('hidden');
+    }
+};
+
+// --- LOGOUT REWRITE FIX ---
+async function logoutApp() {
+    // Flush any pending data syncs before destroying the session
+    if (typeof syncTimeout !== 'undefined' && syncTimeout) {
+        clearTimeout(syncTimeout);
+        if (typeof forceSync === 'function') {
+            setSyncStatus("Saving changes...");
+            await forceSync();
+        }
+    }
+
+    const sessionId = localStorage.getItem('budget_session_id');
+    if (sessionId) {
+        try {
+            await fetch(`/api/auth/sessions/${sessionId}`, {
+                method: 'DELETE',
+                headers: { 'X-Session-ID': sessionId }
+            });
+        } catch(e) {}
+    }
+    localStorage.removeItem('budget_session_id');
+    window.location.reload();
+}
+
+// --- PROFILE SWITCH FIX ---
+async function switchBudgetProfile(profileName) {
+    if (isBackgroundProcessActive || isUiGloballyLocked) { alert("Cannot switch profiles while tasks are running."); return; }
+    if (!profileName) return;
+
+    if (typeof syncTimeout !== 'undefined' && syncTimeout) {
+        clearTimeout(syncTimeout);
+        if (typeof forceSync === 'function') await forceSync();
+    }
+
+    setSyncStatus("Switching profile...");
+    try {
+        const res = await apiFetch('/api/configs/switch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ profile: profileName })
+        });
+        const data = await res.json();
+        if (data.status === 'success') {
+            setSyncStatus("Profile Switched");
+            isInitializing = true;
+            initializeApplication();
+        } else {
+            setSyncStatus("Switch Failed", true);
+        }
+    } catch (e) {
+        setSyncStatus("Switch Error", true);
+    }
+}
+
+// --- PROFILE CREATE FIX ---
+async function promptCreateProfile() {
+    if (isBackgroundProcessActive || isUiGloballyLocked) { alert("Settings are locked during tasks."); return; }
+    const profileName = prompt("Enter a name for the new budget profile (e.g. personal, business, 2026):");
+    if (!profileName || !profileName.trim()) return;
+
+    if (typeof syncTimeout !== 'undefined' && syncTimeout) {
+        clearTimeout(syncTimeout);
+        if (typeof forceSync === 'function') await forceSync();
+    }
+
+    setSyncStatus("Creating profile...");
+    try {
+        const res = await apiFetch('/api/configs/create', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ profile: profileName.trim() })
+        });
+        const data = await res.json();
+        if (data.status === 'success') {
+            setSyncStatus("Profile Created");
+            loadConfigProfiles();
+            isInitializing = true;
+            initializeApplication();
+        } else {
+            alert(data.detail || "Failed to create profile.");
+            setSyncStatus("Creation Failed", true);
+        }
+    } catch (e) {
+        setSyncStatus("Creation Error", true);
+    }
+}
+
+// --- ACTIVE SESSIONS INLINE & MODAL LOGIC ---
+
+async function loadInlineSessions() {
+    const list = document.getElementById('inline-sessions-list');
+    if (!list) return;
+
+    list.innerHTML = '<div class="text-xs text-gray-500 italic p-2 text-center border border-gray-700/50 rounded bg-gray-900/40">Loading sessions...</div>';
+
+    try {
+        const res = await apiFetch('/api/auth/sessions');
+        const data = await res.json();
+        renderSessionsList(data.sessions, 'inline-sessions-list');
+    } catch (e) {
+        console.error("Failed to load inline sessions", e);
+        list.innerHTML = '<div class="text-xs text-red-400 p-2 text-center border border-red-900/50 rounded bg-gray-900/40">Failed to load sessions.</div>';
+    }
+}
+
+function renderSessionsList(sessions, containerId) {
+    const list = document.getElementById(containerId);
+    if (!list) return;
+
+    list.innerHTML = '';
+
+    sessions.forEach(s => {
+        const createdDate = new Date(s.created_at * 1000).toLocaleString();
+        const expDate = new Date(s.expires_at * 1000).toLocaleString();
+
+        const row = document.createElement('div');
+        row.className = `p-3 rounded-xl border ${s.is_current ? 'border-brand-500/50 bg-brand-500/10' : 'border-gray-700 bg-gray-900/30'} flex flex-col space-y-2`;
+
+        row.innerHTML = `
+            <div class="flex flex-col space-y-1">
+                <span class="text-xs font-mono font-semibold text-gray-200 break-all leading-relaxed">
+                    ${s.user_agent}
+                    ${s.is_current ? '<span class="text-[9px] bg-brand-500/20 text-brand-400 px-1.5 py-0.5 rounded ml-1 uppercase tracking-widest font-bold inline-block">This Device</span>' : ''}
+                </span>
+                <span class="text-[11px] text-gray-400">Logged In: ${createdDate}</span>
+                <span class="text-[11px] text-gray-400">Expires: ${expDate}</span>
+            </div>
+            ${!s.is_current ? `<div class="pt-2 border-t border-gray-700/60 flex justify-end"><button onclick="revokeSession('${s.id}')" class="w-full sm:w-auto text-[10px] font-bold uppercase tracking-wider bg-red-600/10 hover:bg-red-600 text-red-400 hover:text-white border border-red-500/30 px-3 py-1.5 rounded transition">Revoke Access</button></div>` : ''}
+        `;
+        list.appendChild(row);
+    });
+}
+
+function renderSessions(sessions, forceRender = false) {
+    const newJson = JSON.stringify(sessions);
+    if (!forceRender && newJson === currentSessionsJson) return;
+    currentSessionsJson = newJson;
+    renderSessionsList(sessions, 'sessions-list');
+}
+
+async function revokeSession(id) {
+    try {
+        const res = await apiFetch(`/api/auth/sessions/${id}`, { method: 'DELETE' });
+        if (res.ok) {
+            // Refresh modal if it is open
+            const overlay = document.getElementById('sessions-overlay');
+            if (overlay && !overlay.classList.contains('hidden')) {
+                const refreshRes = await apiFetch('/api/auth/sessions');
+                const data = await refreshRes.json();
+                renderSessions(data.sessions, true);
+            }
+
+            // Refresh inline list if settings are open
+            const settingsSection = document.getElementById('section-settings');
+            if (settingsSection && !settingsSection.classList.contains('hidden')) {
+                loadInlineSessions();
+            }
+        }
+    } catch (e) {
+        console.error("Failed to revoke session", e);
+    }
+}

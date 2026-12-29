@@ -1,0 +1,1311 @@
+use crate::auth;
+use crate::cloud::{self, SyncProgress};
+use crate::finance::calculate_budget;
+use crate::models::{today_iso, BudgetConfig};
+use crate::phone_drop::{self, PhoneDropInfo, PhoneDropState};
+use crate::storage::StorageManager;
+use crate::updater::{self, UpdateCheckResult};
+use base64::engine::general_purpose::STANDARD as BASE64_STD;
+use base64::Engine;
+use image::{ImageBuffer, Luma};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::fs;
+use std::io::Cursor;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter, State};
+
+pub struct AppState {
+    pub storage: StorageManager,
+    pub unlocked: AtomicBool,
+    pub sync_progress: Arc<Mutex<SyncProgress>>,
+    pub sync_cancel: Arc<AtomicBool>,
+}
+
+impl AppState {
+    pub fn new() -> Self {
+        let storage = StorageManager::new_default().expect("Failed to init BetterBudget data dir");
+        let auth_rec = auth::load_auth(&storage.auth_file());
+        let is_valid = auth_rec.has_valid_session();
+        Self {
+            storage,
+            unlocked: AtomicBool::new(is_valid),
+            sync_progress: Arc::new(Mutex::new(SyncProgress::default())),
+            sync_cancel: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct UploadedFile {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
+// --- AUTH COMMANDS ---
+
+#[tauri::command]
+pub fn auth_status(state: State<'_, AppState>) -> Value {
+    let rec = auth::load_auth(&state.storage.auth_file());
+    json!({
+        "needs_setup": !rec.has_password(),
+        "unlocked": state.unlocked.load(Ordering::Relaxed)
+    })
+}
+
+#[tauri::command]
+pub fn auth_validate(state: State<'_, AppState>) -> Value {
+    let rec = auth::load_auth(&state.storage.auth_file());
+    let valid = rec.has_valid_session() && state.unlocked.load(Ordering::Relaxed);
+    json!({ "valid": valid })
+}
+
+#[tauri::command]
+pub fn auth_setup(state: State<'_, AppState>, password: String) -> Result<Value, String> {
+    auth::setup_password(&state.storage.auth_file(), &password).map_err(|e| e.to_string())?;
+    let _ = auth::create_desktop_session(&state.storage.auth_file(), 7);
+    state.unlocked.store(true, Ordering::Relaxed);
+    Ok(json!({
+        "status": "success",
+        "session_id": "desktop-local",
+        "message": "Password set successfully."
+    }))
+}
+
+#[tauri::command]
+pub fn auth_verify(
+    state: State<'_, AppState>,
+    password: String,
+    totp_code: Option<String>,
+) -> Result<Value, String> {
+    let rec = auth::load_auth(&state.storage.auth_file());
+    if !rec.has_password() {
+        state.unlocked.store(true, Ordering::Relaxed);
+        return Ok(json!({ "status": "success", "session_id": "desktop-local" }));
+    }
+    match auth::verify_password(&state.storage.auth_file(), &password, totp_code.as_deref()) {
+        Ok(_) => {
+            let _ = auth::create_desktop_session(&state.storage.auth_file(), 7);
+            state.unlocked.store(true, Ordering::Relaxed);
+            Ok(json!({ "status": "success", "session_id": "desktop-local" }))
+        }
+        Err(e) => {
+            let msg = e.to_string();
+            if msg.contains("2FA code required") {
+                Err("2fa_required".to_string())
+            } else if msg.contains("Invalid 2FA") {
+                Err("Invalid 2FA code.".to_string())
+            } else {
+                Err("Invalid password.".to_string())
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub fn auth_logout(state: State<'_, AppState>) -> Value {
+    let rec = auth::load_auth(&state.storage.auth_file());
+    if rec.has_password() {
+        let _ = auth::clear_desktop_session(&state.storage.auth_file());
+        state.unlocked.store(false, Ordering::Relaxed);
+    }
+    json!({ "status": "success" })
+}
+
+#[tauri::command]
+pub fn auth_change_password(
+    state: State<'_, AppState>,
+    current_password: String,
+    new_password: String,
+    totp_code: Option<String>,
+) -> Result<Value, String> {
+    auth::change_password(
+        &state.storage.auth_file(),
+        &current_password,
+        &new_password,
+        totp_code.as_deref(),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(json!({ "status": "success", "message": "Password updated successfully." }))
+}
+
+#[tauri::command]
+pub fn auth_sessions(state: State<'_, AppState>) -> Value {
+    let rec = auth::load_auth(&state.storage.auth_file());
+    let now = chrono::Utc::now().timestamp();
+    let created = rec.session_created_at.unwrap_or(now);
+    let expires = rec.session_expires_at.unwrap_or(now + 7 * 86400);
+    json!({
+        "status": "success",
+        "sessions": [{
+            "id": "desktop-local",
+            "created_at": created,
+            "expires_at": expires,
+            "user_agent": "BetterBudget Native Desktop (Windows)",
+            "is_current": true
+        }]
+    })
+}
+
+#[tauri::command]
+pub fn auth_2fa_status(state: State<'_, AppState>) -> Value {
+    let rec = auth::load_auth(&state.storage.auth_file());
+    json!({ "totp_enabled": rec.totp_enabled })
+}
+
+#[tauri::command]
+pub fn auth_2fa_setup(state: State<'_, AppState>) -> Result<Value, String> {
+    let (secret, uri) =
+        auth::begin_totp_setup(&state.storage.auth_file()).map_err(|e| e.to_string())?;
+    let code = qrcode::QrCode::new(uri.as_bytes()).map_err(|e| e.to_string())?;
+    let img: ImageBuffer<Luma<u8>, Vec<u8>> = code.render::<Luma<u8>>().min_dimensions(220, 220).build();
+    let mut png_bytes = Cursor::new(Vec::new());
+    image::DynamicImage::ImageLuma8(img)
+        .write_to(&mut png_bytes, image::ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+    let b64 = BASE64_STD.encode(png_bytes.into_inner());
+    Ok(json!({
+        "status": "success",
+        "secret": secret,
+        "qr_code": format!("data:image/png;base64,{b64}")
+    }))
+}
+
+#[tauri::command]
+pub fn auth_2fa_enable(state: State<'_, AppState>, totp_code: String) -> Result<Value, String> {
+    auth::enable_totp(&state.storage.auth_file(), &totp_code).map_err(|e| e.to_string())?;
+    Ok(json!({ "status": "success" }))
+}
+
+#[tauri::command]
+pub fn auth_2fa_disable(state: State<'_, AppState>, totp_code: String) -> Result<Value, String> {
+    auth::disable_totp(&state.storage.auth_file(), &totp_code).map_err(|e| e.to_string())?;
+    Ok(json!({ "status": "success" }))
+}
+
+// --- PROFILES & CORE BUDGET COMMANDS ---
+
+#[tauri::command]
+pub fn list_configs(state: State<'_, AppState>) -> Value {
+    let profiles = state.storage.list_profiles();
+    let active = state.storage.get_active_profile();
+    json!({
+        "status": "success",
+        "profiles": profiles,
+        "active": active
+    })
+}
+
+#[tauri::command]
+pub fn switch_config(state: State<'_, AppState>, profile: String) -> Result<Value, String> {
+    let p = profile.trim();
+    if p.is_empty() {
+        return Err("Invalid profile name.".into());
+    }
+    state
+        .storage
+        .set_active_profile(p)
+        .map_err(|e| e.to_string())?;
+    Ok(json!({ "status": "success", "active": p }))
+}
+
+#[tauri::command]
+pub fn create_config(state: State<'_, AppState>, profile: String) -> Result<Value, String> {
+    let created = state
+        .storage
+        .create_profile(&profile)
+        .map_err(|e| e.to_string())?;
+    Ok(json!({ "status": "success", "active": created }))
+}
+
+#[tauri::command]
+pub fn delete_config(state: State<'_, AppState>, profile: String) -> Result<Value, String> {
+    let next = state
+        .storage
+        .delete_profile(&profile)
+        .map_err(|e| e.to_string())?;
+    Ok(json!({ "status": "success", "active": next }))
+}
+
+#[tauri::command]
+pub fn get_budget_config(state: State<'_, AppState>) -> Result<Value, String> {
+    let active = state.storage.get_active_profile();
+    let cfg = state
+        .storage
+        .load_config(&active)
+        .map_err(|e| e.to_string())?;
+    Ok(json!({ "status": "success", "data": cfg }))
+}
+
+#[tauri::command]
+pub fn calculate_budget_cmd(
+    state: State<'_, AppState>,
+    mut payload: BudgetConfig,
+) -> Result<Value, String> {
+    let calc = calculate_budget(&mut payload, &today_iso());
+    let active = state.storage.get_active_profile();
+    state
+        .storage
+        .save_config(&active, &payload)
+        .map_err(|e| e.to_string())?;
+
+    Ok(json!({
+        "status": "success",
+        "calculations": {
+            "gross_monthly": calc.gross_monthly,
+            "stipend": calc.stipend,
+            "total_gross_monthly": calc.total_gross_monthly,
+            "deduction_401k_monthly": calc.deduction_401k_monthly,
+            "annual_401k": calc.annual_401k,
+            "ira_monthly_cash_flow": calc.ira_monthly_cash_flow,
+            "raw_annual_ira": calc.raw_annual_ira,
+            "taxable_income_monthly": calc.taxable_income_monthly,
+            "taxes": calc.taxes,
+            "net_income": calc.net_income,
+            "savings_monthly": calc.savings_monthly,
+            "needs_total": calc.needs_total,
+            "wants_total": calc.wants_total,
+            "debts_total": calc.debts_total,
+            "total_expenses": calc.total_expenses,
+            "yearly_expenses_total": calc.yearly_expenses_total,
+            "remaining_balance": calc.remaining_balance,
+            "excess_401k": calc.excess_401k,
+            "excess_401k_taxed": calc.excess_401k_taxed,
+            "excess_ira": calc.excess_ira,
+            "excess_ira_taxed": calc.excess_ira_taxed,
+            "yearly_remaining_balance": calc.yearly_remaining_balance,
+            "total_liquid": calc.total_liquid,
+            "total_assets": calc.total_assets,
+            "total_debt": calc.total_debt,
+            "net_worth": calc.net_worth,
+            "retirement_projections": {
+                "fv_401k": calc.retirement.fv_401k,
+                "fv_ira": calc.retirement.fv_ira,
+                "total_nest_egg": calc.retirement.total_nest_egg,
+                "years_to_grow": calc.retirement.years_to_grow,
+                "timeline": calc.retirement.timeline
+            }
+        }
+    }))
+}
+
+// --- EXPORTS, RESTORE & CSV IMPORT ---
+
+#[tauri::command]
+pub async fn export_file(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    kind: String,
+    default_filename: String,
+) -> Result<Value, String> {
+    let storage = state.storage.clone();
+    let active = storage.get_active_profile();
+    let config = storage.load_config(&active).map_err(|e| e.to_string())?;
+
+    let mut dlg = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
+        .set_file_name(&default_filename);
+    dlg = match kind.as_str() {
+        "json" => dlg.add_filter("JSON File", &["json"]),
+        "csv" => dlg.add_filter("CSV Spreadsheet", &["csv"]),
+        "excel" => dlg.add_filter("Excel Workbook", &["xlsx"]),
+        _ => dlg.add_filter("ZIP Archive", &["zip"]),
+    };
+    let Some(handle) = dlg.save_file().await else {
+        return Ok(json!({ "status": "cancelled" }));
+    };
+    let dest = handle.path().to_path_buf();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let emit_prog = |active_flag: bool, cur: usize, tot: usize, msg: &str, err: bool| {
+            let _ = app.emit(
+                "sync-progress",
+                json!({
+                    "is_active": active_flag,
+                    "title": "Local Export",
+                    "current": cur,
+                    "total": tot.max(1),
+                    "message": msg,
+                    "error": err,
+                    "cancellable": false,
+                    "lock_ui": false
+                }),
+            );
+        };
+
+        emit_prog(true, 0, 1, "Starting local export...", false);
+
+        let res: Result<(), String> = match kind.as_str() {
+            "json" => serde_json::to_string_pretty(&config)
+                .map_err(|e| e.to_string())
+                .and_then(|s| fs::write(&dest, s).map_err(|e| e.to_string())),
+            "csv" => StorageManager::generate_csv_string(&config)
+                .map_err(|e| e.to_string())
+                .and_then(|s| fs::write(&dest, s).map_err(|e| e.to_string())),
+            "excel" => StorageManager::generate_xlsx_bytes(&config)
+                .map_err(|e| e.to_string())
+                .and_then(|bytes| fs::write(&dest, bytes).map_err(|e| e.to_string())),
+            "all" | "images" => storage
+                .export_complete_zip(&active, &config, &dest, |cur, tot, msg| {
+                    emit_prog(true, cur, tot, msg, false);
+                })
+                .map_err(|e| e.to_string()),
+            _ => Err(format!("Unknown export kind: {kind}")),
+        };
+
+        match res {
+            Ok(()) => {
+                emit_prog(
+                    false,
+                    1,
+                    1,
+                    &format!("Export Complete! Saved to {}", dest.display()),
+                    false,
+                );
+                Ok(json!({ "status": "success", "path": dest.display().to_string() }))
+            }
+            Err(e) => {
+                emit_prog(false, 1, 1, &format!("Export failed: {e}"), true);
+                Err(e)
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn restore_local_zip(
+    state: State<'_, AppState>,
+    bytes: Vec<u8>,
+    totp_code: Option<String>,
+) -> Result<Value, String> {
+    let mut auth_rec = auth::load_auth(&state.storage.auth_file());
+    if auth_rec.totp_enabled {
+        let code = totp_code.as_deref().ok_or("2FA code required.")?;
+        let secret = auth::load_totp_secret(&state.storage.auth_file(), &mut auth_rec)
+            .ok_or("2FA secret missing.")?;
+        if !auth::verify_totp_secret(&secret, code).map_err(|e| e.to_string())? {
+            return Err("Invalid 2FA code.".into());
+        }
+    }
+
+    let storage = state.storage.clone();
+    let active = storage.get_active_profile();
+    tauri::async_runtime::spawn_blocking(move || {
+        let tmp = std::env::temp_dir().join(format!("bb_restore_{}.zip", uuid::Uuid::new_v4()));
+        fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+        let res = storage.restore_from_zip(&active, &tmp);
+        let _ = fs::remove_file(&tmp);
+        res.map_err(|e| e.to_string())?;
+        Ok(json!({ "status": "success", "message": "Local backup restored successfully." }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn parse_csv_bytes(bytes: Vec<u8>) -> Result<Value, String> {
+    let tmp = std::env::temp_dir().join(format!("bb_cards_{}.csv", uuid::Uuid::new_v4()));
+    fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    let res = StorageManager::parse_trading_cards_csv(&tmp);
+    let _ = fs::remove_file(&tmp);
+    let items = res.map_err(|e| e.to_string())?;
+    Ok(json!({ "status": "success", "items": items }))
+}
+
+// --- IMAGE COMMANDS ---
+
+#[tauri::command]
+pub fn upload_item_images(
+    state: State<'_, AppState>,
+    prefix: String,
+    files: Vec<UploadedFile>,
+) -> Result<Value, String> {
+    let active = state.storage.get_active_profile();
+    let dir = state.storage.images_dir(&active);
+    let mut urls = Vec::new();
+    for f in files {
+        let ext = f
+            .name
+            .rsplit('.')
+            .next()
+            .filter(|e| e.len() <= 5)
+            .unwrap_or("png")
+            .to_lowercase();
+        let uid = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let filename = format!("{prefix}_{uid}.{ext}");
+        fs::write(dir.join(&filename), f.bytes).map_err(|e| e.to_string())?;
+        urls.push(format!("/api/images/{filename}"));
+    }
+    Ok(json!({ "status": "success", "image_urls": urls }))
+}
+
+#[tauri::command]
+pub fn delete_item_image(
+    state: State<'_, AppState>,
+    kind: String,
+    item_id: String,
+    image_url: String,
+) -> Result<Value, String> {
+    if state
+        .sync_progress
+        .lock()
+        .map(|p| p.is_active)
+        .unwrap_or(false)
+    {
+        return Err("Cannot delete images while background sync is running.".into());
+    }
+    let active = state.storage.get_active_profile();
+    state.storage.delete_image_file(&active, &image_url);
+
+    if let Ok(mut cfg) = state.storage.load_config(&active) {
+        let mut updated = false;
+        if kind == "purchase" {
+            for pur in &mut cfg.purchases {
+                if pur.id == item_id {
+                    if let Some(pos) = pur.image_urls.iter().position(|u| u == &image_url) {
+                        pur.image_urls.remove(pos);
+                        if pos < pur.drive_image_urls.len() {
+                            pur.drive_image_urls.remove(pos);
+                        }
+                        updated = true;
+                    }
+                }
+            }
+        } else {
+            for cat in &mut cfg.physical_assets {
+                for item in &mut cat.items {
+                    if item.id == item_id {
+                        if let Some(pos) = item.image_urls.iter().position(|u| u == &image_url) {
+                            item.image_urls.remove(pos);
+                            if pos < item.drive_image_urls.len() {
+                                item.drive_image_urls.remove(pos);
+                            }
+                            updated = true;
+                        }
+                    }
+                }
+                for sub in &mut cat.subcategories {
+                    for item in &mut sub.items {
+                        if item.id == item_id {
+                            if let Some(pos) = item.image_urls.iter().position(|u| u == &image_url) {
+                                item.image_urls.remove(pos);
+                                if pos < item.drive_image_urls.len() {
+                                    item.drive_image_urls.remove(pos);
+                                }
+                                updated = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if updated {
+            let _ = state.storage.save_config(&active, &cfg);
+        }
+    }
+
+    Ok(json!({ "status": "success" }))
+}
+
+#[tauri::command]
+pub fn cleanup_images(state: State<'_, AppState>, image_urls: Vec<String>) -> Value {
+    let active = state.storage.get_active_profile();
+    for url in image_urls {
+        state.storage.delete_image_file(&active, &url);
+    }
+    json!({ "status": "success" })
+}
+
+#[tauri::command]
+pub fn prune_orphaned_images(app: AppHandle, state: State<'_, AppState>) -> Value {
+    let active = state.storage.get_active_profile();
+    let cfg = state.storage.load_config(&active).unwrap_or_default();
+    let deleted = state
+        .storage
+        .prune_orphaned_images(&active, &cfg)
+        .unwrap_or(0);
+    let _ = app.emit(
+        "sync-progress",
+        json!({
+            "is_active": false,
+            "title": "System Maintenance",
+            "current": 1,
+            "total": 1,
+            "message": format!("Prune Complete! Deleted {deleted} orphaned local images."),
+            "error": false,
+            "cancellable": false,
+            "lock_ui": false
+        }),
+    );
+    json!({ "status": "started", "deleted": deleted })
+}
+
+// --- GOOGLE DRIVE COMMANDS ---
+
+#[tauri::command]
+pub async fn drive_status(state: State<'_, AppState>) -> Result<Value, String> {
+    let storage = state.storage.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let authenticated = cloud::is_authenticated_verified(&storage);
+        let has_credentials = cloud::has_credentials(&storage);
+        Ok(json!({
+            "has_credentials": has_credentials,
+            "authenticated": authenticated
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn drive_upload_credentials(state: State<'_, AppState>, bytes: Vec<u8>) -> Result<Value, String> {
+    fs::write(state.storage.credentials_file(), bytes).map_err(|e| e.to_string())?;
+    Ok(json!({ "status": "success" }))
+}
+
+#[tauri::command]
+pub async fn drive_connect(state: State<'_, AppState>) -> Result<Value, String> {
+    let storage = state.storage.clone();
+    tauri::async_runtime::spawn_blocking(move || cloud::run_oauth_loopback(&storage))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    Ok(json!({ "status": "success" }))
+}
+
+#[tauri::command]
+pub fn drive_disconnect(state: State<'_, AppState>) -> Result<Value, String> {
+    cloud::disconnect_drive(&state.storage).map_err(|e| e.to_string())?;
+    Ok(json!({ "status": "disconnected" }))
+}
+
+#[tauri::command]
+pub fn drive_sync_status(state: State<'_, AppState>) -> Value {
+    let p = state.sync_progress.lock().map(|g| g.clone()).unwrap_or_default();
+    json!({
+        "is_active": p.is_active,
+        "title": p.title,
+        "current": p.current,
+        "total": p.total,
+        "message": p.message,
+        "error": p.is_error,
+        "cancellable": p.is_active,
+        "lock_ui": false
+    })
+}
+
+#[tauri::command]
+pub fn drive_sync_cancel(state: State<'_, AppState>) -> Value {
+    state.sync_cancel.store(true, Ordering::Relaxed);
+    json!({ "status": "success", "message": "Cancellation requested." })
+}
+
+#[tauri::command]
+pub fn drive_start_sync(app: AppHandle, state: State<'_, AppState>) -> Value {
+    if state
+        .sync_progress
+        .lock()
+        .map(|p| p.is_active)
+        .unwrap_or(false)
+    {
+        return json!({ "status": "error", "message": "Task already in progress." });
+    }
+    state.sync_cancel.store(false, Ordering::Relaxed);
+    let storage = state.storage.clone();
+    let profile = storage.get_active_profile();
+    let config = storage.load_config(&profile).unwrap_or_default();
+    let progress = state.sync_progress.clone();
+    let cancel = state.sync_cancel.clone();
+
+    if let Ok(mut p) = progress.lock() {
+        p.is_active = true;
+        p.title = "Cloud Sync".into();
+        p.current = 0;
+        p.total = 1;
+        p.message = "Initializing Google Drive sync...".into();
+        p.is_error = false;
+    }
+
+    std::thread::spawn(move || {
+        let app_for_cb = app.clone();
+        let res = cloud::run_full_cloud_sync(
+            storage,
+            profile,
+            config,
+            progress.clone(),
+            cancel,
+            move |p| {
+                let _ = app_for_cb.emit(
+                    "sync-progress",
+                    json!({
+                        "is_active": p.is_active,
+                        "title": p.title,
+                        "current": p.current,
+                        "total": p.total,
+                        "message": p.message,
+                        "error": p.is_error,
+                        "cancellable": p.is_active,
+                        "lock_ui": false
+                    }),
+                );
+            },
+        );
+        if let Err(e) = res {
+            if let Ok(mut p) = progress.lock() {
+                p.is_active = false;
+                p.message = format!("Error: {e}");
+                p.is_error = true;
+            }
+        }
+        let final_p = progress.lock().map(|g| g.clone()).unwrap_or_default();
+        let _ = app.emit(
+            "sync-progress",
+            json!({
+                "is_active": final_p.is_active,
+                "title": final_p.title,
+                "current": final_p.current,
+                "total": final_p.total,
+                "message": final_p.message,
+                "error": final_p.is_error,
+                "cancellable": false,
+                "lock_ui": false
+            }),
+        );
+    });
+
+    json!({ "status": "started", "message": "Background cloud sync initiated." })
+}
+
+#[tauri::command]
+pub async fn drive_list_backups(state: State<'_, AppState>) -> Result<Value, String> {
+    let storage = state.storage.clone();
+    let profile = storage.get_active_profile();
+    let config = storage.load_config(&profile).map_err(|e| e.to_string())?;
+    let backups = tauri::async_runtime::spawn_blocking(move || {
+        cloud::list_cloud_backups(&storage, &profile, &config)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+
+    Ok(json!({ "status": "success", "backups": backups }))
+}
+
+#[tauri::command]
+pub async fn drive_restore_backup(
+    state: State<'_, AppState>,
+    backup_folder_id: String,
+    totp_code: Option<String>,
+) -> Result<Value, String> {
+    let mut auth_rec = auth::load_auth(&state.storage.auth_file());
+    if auth_rec.totp_enabled {
+        let code = totp_code.as_deref().ok_or("2FA code required.")?;
+        let secret = auth::load_totp_secret(&state.storage.auth_file(), &mut auth_rec)
+            .ok_or("2FA secret missing.")?;
+        if !auth::verify_totp_secret(&secret, code).map_err(|e| e.to_string())? {
+            return Err("Invalid 2FA code.".into());
+        }
+    }
+    let storage = state.storage.clone();
+    let profile = storage.get_active_profile();
+    tauri::async_runtime::spawn_blocking(move || {
+        cloud::restore_cloud_backup(&storage, &profile, &backup_folder_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+
+    Ok(json!({ "status": "success", "message": "Cloud backup restored successfully." }))
+}
+
+#[tauri::command]
+pub async fn import_legacy_folder(state: State<'_, AppState>) -> Result<Value, String> {
+    let storage = state.storage.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(dir) = rfd::FileDialog::new()
+            .set_title("Select Legacy BetterBudget 'data' Folder")
+            .pick_folder()
+        else {
+            return Ok(json!({ "status": "cancelled" }));
+        };
+        let count = storage
+            .import_legacy_data_dir(&dir)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "status": "success",
+            "imported": count,
+            "path": dir.display().to_string()
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+// --- IPHONE LAN PHOTO DROP COMMANDS ---
+
+#[tauri::command]
+pub fn phone_drop_start(
+    app: AppHandle,
+    drop_state: State<'_, PhoneDropState>,
+) -> Result<PhoneDropInfo, String> {
+    phone_drop::start_server(app, &drop_state)
+}
+
+#[tauri::command]
+pub fn phone_drop_stop(drop_state: State<'_, PhoneDropState>) -> PhoneDropInfo {
+    phone_drop::stop_server(&drop_state);
+    drop_state.snapshot()
+}
+
+#[tauri::command]
+pub fn phone_drop_status(drop_state: State<'_, PhoneDropState>) -> PhoneDropInfo {
+    drop_state.snapshot()
+}
+
+#[tauri::command]
+pub async fn phone_drop_choose_folder(
+    drop_state: State<'_, PhoneDropState>,
+) -> Result<PhoneDropInfo, String> {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        rfd::FileDialog::new()
+            .set_title("Choose Photo Drop Save Folder")
+            .pick_folder()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if let Some(dir) = picked {
+        drop_state.set_save_dir(dir);
+    }
+    Ok(drop_state.snapshot())
+}
+
+#[tauri::command]
+pub fn phone_drop_open_folder(drop_state: State<'_, PhoneDropState>) -> Result<(), String> {
+    let dir = drop_state
+        .save_dir
+        .lock()
+        .map(|p| p.clone())
+        .map_err(|_| "Lock error".to_string())?;
+    let _ = fs::create_dir_all(&dir);
+    open::that(&dir).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn phone_drop_delete_file(
+    drop_state: State<'_, PhoneDropState>,
+    filename: String,
+) -> Result<PhoneDropInfo, String> {
+    drop_state.delete_photo(&filename)?;
+    Ok(drop_state.snapshot())
+}
+
+#[tauri::command]
+pub fn phone_drop_attach_to_item(
+    state: State<'_, AppState>,
+    drop_state: State<'_, PhoneDropState>,
+    filename: String,
+    kind: String,
+    item_id: String,
+    remove_after: bool,
+) -> Result<Value, String> {
+    let src_path = drop_state.resolve_photo_path(&filename)?;
+    if !src_path.exists() {
+        return Err(format!("Photo '{filename}' not found in Photo Drop folder."));
+    }
+    let active = state.storage.get_active_profile();
+    let prefix = if kind == "purchase" {
+        format!("pur_{item_id}")
+    } else {
+        item_id.clone()
+    };
+    let image_url = state
+        .storage
+        .import_image(&active, &prefix, &src_path)
+        .map_err(|e| e.to_string())?;
+
+    let mut cfg = state
+        .storage
+        .load_config(&active)
+        .map_err(|e| e.to_string())?;
+    let mut attached = false;
+    if kind == "purchase" {
+        for pur in &mut cfg.purchases {
+            if pur.id == item_id {
+                pur.image_urls.insert(0, image_url.clone());
+                attached = true;
+                break;
+            }
+        }
+    } else {
+        'outer: for cat in &mut cfg.physical_assets {
+            for item in &mut cat.items {
+                if item.id == item_id {
+                    item.image_urls.insert(0, image_url.clone());
+                    attached = true;
+                    break 'outer;
+                }
+            }
+            for sub in &mut cat.subcategories {
+                for item in &mut sub.items {
+                    if item.id == item_id {
+                        item.image_urls.insert(0, image_url.clone());
+                        attached = true;
+                        break 'outer;
+                    }
+                }
+            }
+        }
+    }
+
+    if !attached {
+        return Err("Target item not found.".into());
+    }
+    state
+        .storage
+        .save_config(&active, &cfg)
+        .map_err(|e| e.to_string())?;
+
+    if remove_after {
+        let _ = drop_state.delete_photo(&filename);
+    }
+
+    Ok(json!({
+        "status": "success",
+        "image_url": image_url,
+        "photo_drop": drop_state.snapshot()
+    }))
+}
+
+// --- GITHUB RELEASES IN-APP UPDATER ---
+
+#[tauri::command]
+pub fn get_app_version() -> Value {
+    json!({
+        "version": updater::CURRENT_VERSION,
+        "repo": updater::GITHUB_REPO
+    })
+}
+
+#[tauri::command]
+pub async fn check_for_updates() -> Result<UpdateCheckResult, String> {
+    tauri::async_runtime::spawn_blocking(updater::check_latest_release)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn install_update(app: AppHandle, download_url: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || updater::download_and_stage_update(&download_url))
+        .await
+        .map_err(|e| e.to_string())??;
+    // Exit cleanly so the detached helper replaces the running binary and relaunches
+    app.exit(0);
+    Ok(json!({ "status": "restarting" }))
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<Value, String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return Err("Only http:// and https:// URLs are allowed.".into());
+    }
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("Invalid URL characters.".into());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("Failed to open browser: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("Failed to open browser: {e}"))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("Failed to open browser: {e}"))?;
+    }
+    Ok(json!({ "status": "ok" }))
+}
+
+#[tauri::command]
+pub fn reveal_item_image(state: State<'_, AppState>, image_url: String) -> Result<Value, String> {
+    let raw = image_url.trim();
+    let rel = raw
+        .strip_prefix("http://bbimg.localhost/")
+        .or_else(|| raw.strip_prefix("/api/images/"))
+        .unwrap_or(raw)
+        .split('?')
+        .next()
+        .unwrap_or("");
+    let decoded = urlencoding::decode(rel)
+        .map(|c| c.into_owned())
+        .unwrap_or_else(|_| rel.to_string());
+    let active = state.storage.get_active_profile();
+    let path = state.storage.resolve_image_path(&active, &decoded);
+    if !path.exists() {
+        return Err("Image file not found on disk.".into());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(format!("/select,{}", path.display()))
+            .spawn()
+            .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .args(["-R", &path.to_string_lossy()])
+            .spawn()
+            .map_err(|e| format!("Failed to reveal file: {e}"))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(parent) = path.parent() {
+            std::process::Command::new("xdg-open")
+                .arg(parent)
+                .spawn()
+                .map_err(|e| format!("Failed to open folder: {e}"))?;
+        }
+    }
+    Ok(json!({ "status": "ok" }))
+}
+
+#[tauri::command]
+pub async fn parse_pdf_statement(bytes: Vec<u8>) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = crate::pdf_import::parse_pdf_bytes(&bytes)?;
+        serde_json::to_value(res).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn pdf_templates_path(state: &AppState) -> std::path::PathBuf {
+    state.storage.data_dir.join("pdf_templates.json")
+}
+
+#[tauri::command]
+pub fn list_pdf_templates(state: State<'_, AppState>) -> Value {
+    let path = pdf_templates_path(&state);
+    let list: Vec<Value> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    json!({ "templates": list })
+}
+
+#[tauri::command]
+pub fn save_pdf_template(state: State<'_, AppState>, template: Value) -> Result<Value, String> {
+    let path = pdf_templates_path(&state);
+    let mut list: Vec<Value> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let id = template
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if id.is_empty() {
+        return Err("Template missing id.".into());
+    }
+    if let Some(pos) = list
+        .iter()
+        .position(|t| t.get("id").and_then(|v| v.as_str()) == Some(id.as_str()))
+    {
+        list[pos] = template;
+    } else {
+        list.push(template);
+    }
+    let body = serde_json::to_string_pretty(&list).map_err(|e| e.to_string())?;
+    std::fs::write(&path, body).map_err(|e| format!("Failed to save templates: {e}"))?;
+    Ok(json!({ "status": "ok", "templates": list }))
+}
+
+#[tauri::command]
+pub fn delete_pdf_template(state: State<'_, AppState>, id: String) -> Result<Value, String> {
+    let path = pdf_templates_path(&state);
+    let mut list: Vec<Value> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    list.retain(|t| t.get("id").and_then(|v| v.as_str()) != Some(id.as_str()));
+    let body = serde_json::to_string_pretty(&list).map_err(|e| e.to_string())?;
+    std::fs::write(&path, body).map_err(|e| format!("Failed to delete template: {e}"))?;
+    Ok(json!({ "status": "ok", "templates": list }))
+}
+
+#[tauri::command]
+pub fn get_app_settings(state: State<'_, AppState>) -> Value {
+    let path = state.storage.data_dir.join("app_settings.json");
+    std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .unwrap_or_else(|| json!({}))
+}
+
+#[tauri::command]
+pub fn save_app_settings(state: State<'_, AppState>, settings: Value) -> Result<Value, String> {
+    let path = state.storage.data_dir.join("app_settings.json");
+    let body = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
+    std::fs::write(&path, body).map_err(|e| format!("Failed to save app settings: {e}"))?;
+    Ok(json!({ "status": "ok" }))
+}
+
+#[tauri::command]
+pub fn create_local_snapshot_now(state: State<'_, AppState>) -> Result<Value, String> {
+    let profile = state.storage.get_active_profile();
+    state.storage.force_record_snapshot(&profile)?;
+    Ok(json!({ "status": "ok" }))
+}
+
+#[tauri::command]
+pub fn open_data_folder(state: State<'_, AppState>) -> Result<Value, String> {
+    let dir = &state.storage.data_dir;
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open data folder: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open data folder: {e}"))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open data folder: {e}"))?;
+    }
+    Ok(json!({ "status": "ok" }))
+}
+
+fn dir_size_and_count(dir: &std::path::Path) -> (u64, u64) {
+    let mut bytes = 0u64;
+    let mut count = 0u64;
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                let (b, c) = dir_size_and_count(&p);
+                bytes += b;
+                count += c;
+            } else if let Ok(meta) = entry.metadata() {
+                bytes += meta.len();
+                count += 1;
+            }
+        }
+    }
+    (bytes, count)
+}
+
+#[tauri::command]
+pub fn get_storage_diagnostics(state: State<'_, AppState>) -> Value {
+    let root = &state.storage.data_dir;
+    let mut json_bytes = 0u64;
+    let mut json_count = 0u64;
+    let mut photo_bytes = 0u64;
+    let mut photo_count = 0u64;
+    let mut thumb_bytes = 0u64;
+    let mut thumb_count = 0u64;
+    let mut snapshot_bytes = 0u64;
+    let mut snapshot_count = 0u64;
+
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if p.is_file() {
+                if let Ok(meta) = entry.metadata() {
+                    json_bytes += meta.len();
+                    json_count += 1;
+                }
+            } else if p.is_dir() && name == "snapshots" {
+                let (b, c) = dir_size_and_count(&p);
+                snapshot_bytes += b;
+                snapshot_count += c;
+            } else if p.is_dir() && name.starts_with("asset_images_") {
+                if let Ok(sub) = std::fs::read_dir(&p) {
+                    for f in sub.flatten() {
+                        let fp = f.path();
+                        if fp.is_dir()
+                            && fp.file_name().and_then(|n| n.to_str()) == Some(".thumbs")
+                        {
+                            let (b, c) = dir_size_and_count(&fp);
+                            thumb_bytes += b;
+                            thumb_count += c;
+                        } else if fp.is_file() {
+                            if let Ok(meta) = f.metadata() {
+                                photo_bytes += meta.len();
+                                photo_count += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    json!({
+        "dataDir": root.to_string_lossy(),
+        "jsonBytes": json_bytes,
+        "jsonCount": json_count,
+        "photoBytes": photo_bytes,
+        "photoCount": photo_count,
+        "thumbBytes": thumb_bytes,
+        "thumbCount": thumb_count,
+        "snapshotBytes": snapshot_bytes,
+        "snapshotCount": snapshot_count,
+        "totalBytes": json_bytes + photo_bytes + thumb_bytes + snapshot_bytes
+    })
+}
+
+#[tauri::command]
+pub fn clear_thumbnail_cache(state: State<'_, AppState>) -> Result<Value, String> {
+    let root = &state.storage.data_dir;
+    let mut freed_bytes = 0u64;
+    let mut removed_files = 0u64;
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if p.is_dir() && name.starts_with("asset_images_") {
+                let thumb_dir = p.join(".thumbs");
+                if thumb_dir.exists() {
+                    let (b, c) = dir_size_and_count(&thumb_dir);
+                    if std::fs::remove_dir_all(&thumb_dir).is_ok() {
+                        freed_bytes += b;
+                        removed_files += c;
+                    }
+                }
+            }
+        }
+    }
+    Ok(json!({ "status": "ok", "freedBytes": freed_bytes, "removedFiles": removed_files }))
+}
+
+#[tauri::command]
+pub fn rebuild_thumbnail_cache(state: State<'_, AppState>) -> Result<Value, String> {
+    let root = state.storage.data_dir.clone();
+    let mut missing: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&root) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if p.is_dir() && name.starts_with("asset_images_") {
+                let thumb_dir = p.join(".thumbs");
+                if let Ok(files) = std::fs::read_dir(&p) {
+                    for f in files.flatten() {
+                        let fp = f.path();
+                        if fp.is_file() {
+                            if let Some(fname) = fp.file_name().and_then(|n| n.to_str()) {
+                                if !thumb_dir.join(format!("{fname}.jpg")).exists() {
+                                    missing.push(fp);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let queued = missing.len();
+    std::thread::spawn(move || {
+        for fp in missing {
+            let _ = crate::get_or_create_thumbnail(&fp);
+        }
+    });
+    Ok(json!({ "status": "ok", "queued": queued }))
+}
+
+#[tauri::command]
+pub fn list_local_snapshots(state: State<'_, AppState>) -> Value {
+    let profile = state.storage.get_active_profile();
+    let snaps = state.storage.list_snapshots(&profile);
+    json!({ "status": "success", "profile": profile, "snapshots": snaps })
+}
+
+#[tauri::command]
+pub fn restore_local_snapshot(state: State<'_, AppState>, filename: String) -> Result<Value, String> {
+    let profile = state.storage.get_active_profile();
+    state
+        .storage
+        .restore_snapshot(&profile, &filename)
+        .map_err(|e| e.to_string())?;
+    Ok(json!({ "status": "success" }))
+}
+
+#[tauri::command]
+pub async fn export_insurance_report(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    let storage = state.storage.clone();
+    let profile = storage.get_active_profile();
+    let default_name = format!("betterbudget_insurance_report_{profile}.html");
+    let Some(handle) = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
+        .set_file_name(&default_name)
+        .add_filter("Printable HTML Report", &["html"])
+        .save_file()
+        .await
+    else {
+        return Ok(json!({ "status": "cancelled" }));
+    };
+    let save_path = handle.path().to_path_buf();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let emit_prog = |active_flag: bool, cur: usize, tot: usize, msg: &str, err: bool| {
+            let _ = app.emit(
+                "sync-progress",
+                json!({
+                    "is_active": active_flag,
+                    "title": "Insurance Report",
+                    "current": cur,
+                    "total": tot.max(1),
+                    "message": msg,
+                    "error": err,
+                    "cancellable": false,
+                    "lock_ui": false
+                }),
+            );
+        };
+        let config = storage.load_config(&profile).map_err(|e| e.to_string())?;
+        let html = storage.build_insurance_report_html(&profile, &config, |cur, tot, msg| {
+            emit_prog(true, cur, tot, msg, false);
+        });
+        if let Err(e) = std::fs::write(&save_path, html) {
+            emit_prog(false, 1, 1, &format!("Export failed: {e}"), true);
+            return Err(e.to_string());
+        }
+        emit_prog(false, 1, 1, "Insurance Report saved & opened!", false);
+        let _ = open::that(&save_path);
+        Ok(json!({
+            "status": "success",
+            "path": save_path.to_string_lossy().to_string()
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
