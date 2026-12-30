@@ -348,17 +348,6 @@ textarea:focus {
     outline: none !important;
 }
 
-/* Crisp Editorial Scrollbars */
-::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb {
-    background: var(--bb-hairline-strong);
-    border-radius: 3px;
-}
-::-webkit-scrollbar-thumb:hover {
-    background: rgba(var(--c-brand-400), 0.45);
-}
-
 /* Refined Muted Palette Overrides (Replace harsh neon Tailwind colors) */
 .dark .text-emerald-400, .dark .text-green-400 { color: #6BBF9B !important; }
 .dark .text-red-400, .dark .text-rose-400      { color: #DF7A66 !important; }
@@ -960,12 +949,13 @@ html[data-overview-hidden="1"][data-active-tab="all"] #left-main-column {
     background-color: rgb(var(--c-brand-500) / 0.08) !important;
 }
 
-/* Theme-matched ultra-thin native desktop scrollbars */
+/* Theme-matched ultra-thin native desktop scrollbars (unified across all panes & themes) */
 *::-webkit-scrollbar {
     width: 7px;
     height: 7px;
 }
-*::-webkit-scrollbar-track {
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-corner {
     background: transparent;
 }
 *::-webkit-scrollbar-thumb {
