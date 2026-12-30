@@ -895,6 +895,11 @@
                 if (typeof closeShortcutsModal === 'function') closeShortcutsModal();
                 return;
             }
+            const taxm = document.getElementById('bb-tax-rate-overlay');
+            if (taxm && !taxm.classList.contains('hidden')) {
+                if (typeof closeTaxRateModal === 'function') closeTaxRateModal();
+                return;
+            }
             closePalette();
             currentLightboxIdx = -1;
             if (typeof closePhoneDropModal === 'function') closePhoneDropModal();

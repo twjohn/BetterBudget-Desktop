@@ -604,11 +604,14 @@
                                                         <input type="number" id="stipend" value="0" class="w-full bg-gray-900 border border-gray-700 rounded py-1.5 pl-6 pr-2 text-sm text-white focus:ring-1 focus:ring-brand-500 outline-none font-mono">
                                                     </div>
                                                 </div>
-                                                <div class="flex items-center justify-between">
+                                                <div class="flex items-center justify-between gap-2">
                                                     <label class="text-xs font-medium text-gray-400 w-1/3">Tax Rate</label>
-                                                    <div class="relative w-2/3">
-                                                        <input type="number" id="tax-rate" value="0" class="w-full bg-gray-900 border border-gray-700 rounded py-1.5 pl-2 pr-6 text-sm text-white focus:ring-1 focus:ring-brand-500 outline-none font-mono">
-                                                        <span class="absolute right-2.5 top-1.5 text-gray-500 text-sm">%</span>
+                                                    <div class="flex items-center gap-1.5 w-2/3">
+                                                        <div class="relative flex-1 min-w-0">
+                                                            <input type="number" id="tax-rate" value="0" class="w-full bg-gray-900 border border-gray-700 rounded py-1.5 pl-2 pr-6 text-sm text-white focus:ring-1 focus:ring-brand-500 outline-none font-mono">
+                                                            <span class="absolute right-2.5 top-1.5 text-gray-500 text-sm">%</span>
+                                                        </div>
+                                                        <button type="button" onclick="openTaxRateModal()" class="px-2 py-1.5 rounded text-[11px] font-semibold text-brand-300 hover:text-white bg-brand-600/20 hover:bg-brand-600/40 border border-brand-500/30 transition whitespace-nowrap flex-shrink-0" title="Retrieve official IRS federal, FICA, and state tax rates for the active tax year">Retrieve</button>
                                                     </div>
                                                 </div>
                                             </div>
@@ -1136,7 +1139,7 @@
                                 <div id="bb-update-status-box" class="mb-5 flex flex-wrap items-center justify-between gap-3 text-[11px] bg-gray-900/70 border border-gray-700/70 rounded-lg px-3.5 py-2.5">
                                     <div class="flex flex-wrap items-center gap-2.5 min-w-0">
                                         <span id="bb-update-status-dot" class="w-2 h-2 rounded-full bg-gray-500 shrink-0"></span>
-                                        <span id="bb-app-version-label" class="text-[11px] font-mono font-bold text-brand-300 bg-brand-500/10 border border-brand-500/25 px-1.5 py-0.5 rounded shrink-0">v0.7.15</span>
+                                        <span id="bb-app-version-label" class="text-[11px] font-mono font-bold text-brand-300 bg-brand-500/10 border border-brand-500/25 px-1.5 py-0.5 rounded shrink-0">v0.8.0</span>
                                         <span id="bb-update-status-text" class="font-mono text-gray-300 truncate">Checking update status...</span>
                                         <span id="bb-update-checked-at" class="text-[10px] font-mono text-gray-500 shrink-0"></span>
                                     </div>

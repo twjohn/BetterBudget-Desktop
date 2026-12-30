@@ -239,6 +239,13 @@ pub fn get_budget_config(state: State<'_, AppState>) -> Result<Value, String> {
 }
 
 #[tauri::command]
+pub fn estimate_tax_rate_cmd(
+    request: crate::tax_tables::TaxRateRequest,
+) -> Result<crate::tax_tables::TaxRateEstimate, String> {
+    Ok(crate::tax_tables::estimate_tax_rates(&request))
+}
+
+#[tauri::command]
 pub fn calculate_budget_cmd(
     state: State<'_, AppState>,
     mut payload: BudgetConfig,

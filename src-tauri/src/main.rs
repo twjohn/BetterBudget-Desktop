@@ -10,6 +10,7 @@ mod pdf_import;
 mod phone_drop;
 mod secrets;
 mod storage;
+mod tax_tables;
 mod updater;
 
 use commands::AppState;
@@ -249,6 +250,7 @@ fn main() {
             commands::delete_config,
             commands::get_budget_config,
             commands::calculate_budget_cmd,
+            commands::estimate_tax_rate_cmd,
             commands::export_file,
             commands::restore_local_zip,
             commands::parse_csv_bytes,

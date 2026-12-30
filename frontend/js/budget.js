@@ -3566,3 +3566,283 @@ async function revokeSession(id) {
         console.error("Failed to revoke session", e);
     }
 }
+
+
+// --- TAX RATE RETRIEVER MODAL (PER TAX YEAR, RUST-POWERED) ---
+const BB_US_STATES = [
+    ['NONE', 'Federal Only (No State Tax)'],
+    ['AL', 'Alabama'], ['AK', 'Alaska (0%)'], ['AZ', 'Arizona'], ['AR', 'Arkansas'],
+    ['CA', 'California'], ['CO', 'Colorado'], ['CT', 'Connecticut'], ['DE', 'Delaware'],
+    ['DC', 'District of Columbia'], ['FL', 'Florida (0%)'], ['GA', 'Georgia'], ['HI', 'Hawaii'],
+    ['ID', 'Idaho'], ['IL', 'Illinois'], ['IN', 'Indiana'], ['IA', 'Iowa'],
+    ['KS', 'Kansas'], ['KY', 'Kentucky'], ['LA', 'Louisiana'], ['ME', 'Maine'],
+    ['MD', 'Maryland'], ['MA', 'Massachusetts'], ['MI', 'Michigan'], ['MN', 'Minnesota'],
+    ['MS', 'Mississippi'], ['MO', 'Missouri'], ['MT', 'Montana'], ['NE', 'Nebraska'],
+    ['NV', 'Nevada (0%)'], ['NH', 'New Hampshire (0%)'], ['NJ', 'New Jersey'], ['NM', 'New Mexico'],
+    ['NY', 'New York'], ['NC', 'North Carolina'], ['ND', 'North Dakota'], ['OH', 'Ohio'],
+    ['OK', 'Oklahoma'], ['OR', 'Oregon'], ['PA', 'Pennsylvania'], ['RI', 'Rhode Island'],
+    ['SC', 'South Carolina'], ['SD', 'South Dakota (0%)'], ['TN', 'Tennessee (0%)'], ['TX', 'Texas (0%)'],
+    ['UT', 'Utah'], ['VT', 'Vermont'], ['VA', 'Virginia'], ['WA', 'Washington (0%)'],
+    ['WV', 'West Virginia'], ['WI', 'Wisconsin'], ['WY', 'Wyoming (0%)']
+];
+
+let lastRetrievedTaxEstimate = null;
+
+function loadTaxEstimatorPrefs() {
+    try {
+        const raw = localStorage.getItem('bb_tax_estimator_prefs');
+        if (raw) return JSON.parse(raw);
+    } catch (_) {}
+    return { filingStatus: 'single', stateCode: 'NONE', includeFica: true, localTaxRate: 0 };
+}
+
+function saveTaxEstimatorPrefs(prefs) {
+    try { localStorage.setItem('bb_tax_estimator_prefs', JSON.stringify(prefs)); } catch (_) {}
+}
+
+function computeCurrentAnnualPretax() {
+    const salary = parseFloat(document.getElementById('yearly-salary')?.value) || 0;
+    const grossMo = salary / 12;
+    let pretaxMonthly = 0;
+
+    // Traditional 401(k)
+    const val401k = Math.max(0, parseFloat(document.getElementById('401k-value')?.value) || 0);
+    if (document.getElementById('401k-tax-type')?.value === 'traditional') {
+        const isPct = document.getElementById('401k-type')?.value === 'percentage';
+        pretaxMonthly += isPct ? grossMo * (val401k / 100) : Math.min(val401k, grossMo);
+    }
+
+    // Traditional IRA
+    const iraType = document.getElementById('ira-type')?.value || 'flat';
+    if (document.getElementById('ira-tax-type')?.value === 'traditional') {
+        if (iraType === 'lumpsum') {
+            const yr = String(document.getElementById('active-tax-year')?.value || ACTIVE_TAX_YEAR || '2026');
+            const rawSum = (iraLumpSumsData || []).filter(x => String(x.taxYear) === yr).reduce((s, x) => s + (parseFloat(x.amount) || 0), 0);
+            const cap = parseFloat(document.getElementById('limit-ira')?.value) || 7500;
+            pretaxMonthly += Math.min(rawSum, cap) / 12;
+        } else {
+            const valIra = Math.max(0, parseFloat(document.getElementById('ira-value')?.value) || 0);
+            const mo = iraType === 'percentage' ? grossMo * (valIra / 100) : valIra;
+            const cap = parseFloat(document.getElementById('limit-ira')?.value) || 7500;
+            pretaxMonthly += Math.min(mo * 12, cap) / 12;
+        }
+    }
+
+    // Pre-Tax Monthly Deductions
+    (monthlyDeductionsData || []).forEach(d => {
+        if ((d.taxTreatment || 'pretax') === 'pretax') {
+            pretaxMonthly += Math.max(0, parseFloat(d.amount) || 0);
+        }
+    });
+
+    return Math.min(salary, pretaxMonthly * 12);
+}
+
+function ensureTaxRateModalDom() {
+    let overlay = document.getElementById('bb-tax-rate-overlay');
+    if (overlay) return overlay;
+    overlay = document.createElement('div');
+    overlay.id = 'bb-tax-rate-overlay';
+    overlay.className = 'hidden fixed inset-0 z-[290] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4';
+    const stateOpts = BB_US_STATES.map(([code, name]) => `<option value="${code}">${name}</option>`).join('');
+    overlay.innerHTML = `
+        <div class="bg-gray-800 border border-gray-700 rounded-xl shadow-2xl max-w-lg w-full overflow-hidden flex flex-col">
+            <div class="flex items-center justify-between px-5 py-3.5 border-b border-gray-700/80">
+                <div>
+                    <h3 class="text-base font-semibold text-white">Retrieve Tax Rates</h3>
+                    <p id="bb-tax-source-label" class="text-[11px] text-gray-400 mt-0.5">Official IRS Federal, FICA & State Tables</p>
+                </div>
+                <button type="button" onclick="closeTaxRateModal()" class="text-gray-400 hover:text-white px-2 py-1 rounded hover:bg-gray-700/60 text-sm" title="Close (Esc)">✕</button>
+            </div>
+            <div class="p-5 space-y-4">
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="text-[10px] uppercase tracking-wider text-gray-400 font-semibold block mb-1">Tax Year</label>
+                        <select id="bb-tax-year" onchange="refreshTaxRateEstimate()" class="w-full bg-gray-900 border border-gray-700 rounded py-1.5 px-2 text-xs text-white font-mono outline-none cursor-pointer">
+                            <option value="2024">2024</option>
+                            <option value="2025">2025</option>
+                            <option value="2026">2026</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="text-[10px] uppercase tracking-wider text-gray-400 font-semibold block mb-1">Filing Status</label>
+                        <select id="bb-tax-status" onchange="refreshTaxRateEstimate()" class="w-full bg-gray-900 border border-gray-700 rounded py-1.5 px-2 text-xs text-white outline-none cursor-pointer">
+                            <option value="single">Single</option>
+                            <option value="mfj">Married Filing Jointly</option>
+                            <option value="hoh">Head of Household</option>
+                            <option value="mfs">Married Filing Separately</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="text-[10px] uppercase tracking-wider text-gray-400 font-semibold block mb-1">State</label>
+                        <select id="bb-tax-state" onchange="refreshTaxRateEstimate()" class="w-full bg-gray-900 border border-gray-700 rounded py-1.5 px-2 text-xs text-white outline-none cursor-pointer">
+                            ${stateOpts}
+                        </select>
+                    </div>
+                    <div>
+                        <label class="text-[10px] uppercase tracking-wider text-gray-400 font-semibold block mb-1">Local / City Tax (%)</label>
+                        <input type="number" id="bb-tax-local" step="0.01" min="0" max="20" value="0" oninput="refreshTaxRateEstimate()" class="w-full bg-gray-900 border border-gray-700 rounded py-1.5 px-2 text-xs font-mono text-white outline-none">
+                    </div>
+                </div>
+
+                <label class="flex items-center gap-2 text-xs text-gray-300 cursor-pointer select-none">
+                    <input type="checkbox" id="bb-tax-fica" checked onchange="refreshTaxRateEstimate()" class="rounded border-gray-600 bg-gray-900 text-brand-500">
+                    <span>Include FICA payroll taxes (Social Security 6.2% + Medicare 1.45%)</span>
+                </label>
+
+                <div id="bb-tax-breakdown" class="bg-gray-900/70 border border-gray-700/70 rounded-lg p-3.5 space-y-2 text-xs">
+                    <div class="text-gray-400 text-center py-2">Calculating tax rates...</div>
+                </div>
+            </div>
+            <div class="px-5 py-3 border-t border-gray-700/80 bg-gray-900/40 flex items-center justify-end gap-2">
+                <button type="button" onclick="closeTaxRateModal()" class="px-3 py-1.5 rounded text-xs font-medium text-gray-300 hover:text-white bg-gray-700/70 hover:bg-gray-700 transition">Cancel</button>
+                <button type="button" id="bb-tax-apply-btn" onclick="applyRetrievedTaxRate()" class="px-3.5 py-1.5 rounded text-xs font-semibold text-white bg-brand-600 hover:bg-brand-500 transition shadow">Apply Rate</button>
+            </div>
+        </div>
+    `;
+    overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) closeTaxRateModal();
+    });
+    document.body.appendChild(overlay);
+    return overlay;
+}
+
+window.openTaxRateModal = function () {
+    const overlay = ensureTaxRateModalDom();
+    const prefs = loadTaxEstimatorPrefs();
+    const activeYr = String(document.getElementById('active-tax-year')?.value || ACTIVE_TAX_YEAR || '2026');
+    const yrSel = document.getElementById('bb-tax-year');
+    if (yrSel) {
+        if (!Array.from(yrSel.options).some(o => o.value === activeYr)) {
+            const opt = document.createElement('option');
+            opt.value = activeYr;
+            opt.textContent = activeYr;
+            yrSel.appendChild(opt);
+        }
+        yrSel.value = activeYr;
+    }
+    const stSel = document.getElementById('bb-tax-status');
+    if (stSel) stSel.value = prefs.filingStatus || 'single';
+    const stateSel = document.getElementById('bb-tax-state');
+    if (stateSel) stateSel.value = prefs.stateCode || 'NONE';
+    const ficaChk = document.getElementById('bb-tax-fica');
+    if (ficaChk) ficaChk.checked = prefs.includeFica !== false;
+    const localInp = document.getElementById('bb-tax-local');
+    if (localInp) localInp.value = prefs.localTaxRate ?? 0;
+
+    overlay.classList.remove('hidden');
+    refreshTaxRateEstimate();
+};
+
+window.closeTaxRateModal = function () {
+    const overlay = document.getElementById('bb-tax-rate-overlay');
+    if (overlay) overlay.classList.add('hidden');
+};
+
+window.refreshTaxRateEstimate = async function () {
+    const taxYear = document.getElementById('bb-tax-year')?.value || '2026';
+    const filingStatus = document.getElementById('bb-tax-status')?.value || 'single';
+    const stateCode = document.getElementById('bb-tax-state')?.value || 'NONE';
+    const includeFica = document.getElementById('bb-tax-fica')?.checked ?? true;
+    const localTaxRate = parseFloat(document.getElementById('bb-tax-local')?.value) || 0;
+    const yearlySalary = parseFloat(document.getElementById('yearly-salary')?.value) || 0;
+    const pretaxAnnual = computeCurrentAnnualPretax();
+
+    saveTaxEstimatorPrefs({ filingStatus, stateCode, includeFica, localTaxRate });
+
+    const breakdownEl = document.getElementById('bb-tax-breakdown');
+    const sourceEl = document.getElementById('bb-tax-source-label');
+    const applyBtn = document.getElementById('bb-tax-apply-btn');
+
+    try {
+        if (!window.__TAURI__ || !window.__TAURI__.core) {
+            throw new Error('Desktop backend unavailable');
+        }
+        const est = await window.__TAURI__.core.invoke('estimate_tax_rate_cmd', {
+            request: {
+                taxYear,
+                yearlySalary,
+                pretaxAnnual,
+                filingStatus,
+                stateCode,
+                includeFica,
+                localTaxRate
+            }
+        });
+        lastRetrievedTaxEstimate = est;
+        const fmt$ = (n) => `$${(Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+        if (sourceEl) {
+            sourceEl.textContent = est.isExactYear
+                ? est.irsSource
+                : `Using ${est.irsSource} (closest available for ${est.requestedYear})`;
+        }
+
+        if (breakdownEl) {
+            const noteLine = !est.isExactYear
+                ? `<div class="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded px-2 py-1">No published IRS table for ${est.requestedYear} yet — showing ${est.taxYearUsed} rates.</div>`
+                : '';
+            breakdownEl.innerHTML = `
+                ${noteLine}
+                <div class="flex justify-between text-gray-400">
+                    <span>Salary / Pre-Tax / Std. Deduction</span>
+                    <span class="font-mono text-gray-200">${fmt$(yearlySalary)} / -${fmt$(pretaxAnnual)} / -${fmt$(est.standardDeduction)}</span>
+                </div>
+                <div class="h-px bg-gray-800"></div>
+                <div class="flex justify-between">
+                    <span class="text-gray-300">Federal Income Tax <span class="text-[10px] text-gray-500">(${est.federalMarginalRate}% bracket)</span></span>
+                    <span class="font-mono text-red-300">${fmt$(est.federalTax)} <span class="text-gray-500">(${est.federalEffectiveRate.toFixed(2)}%)</span></span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-gray-300">FICA <span class="text-[10px] text-gray-500">(SS cap ${fmt$(est.ssWageBase)})</span></span>
+                    <span class="font-mono text-amber-300">${fmt$(est.ficaTotal)} <span class="text-gray-500">(${est.ficaEffectiveRate.toFixed(2)}%)</span></span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-gray-300">${est.stateName} <span class="text-[10px] text-gray-500">(${est.stateNote})</span></span>
+                    <span class="font-mono text-sky-300">${fmt$(est.stateTax)} <span class="text-gray-500">(${est.stateEffectiveRate.toFixed(2)}%)</span></span>
+                </div>
+                ${est.localTax > 0 ? `
+                <div class="flex justify-between">
+                    <span class="text-gray-300">Local / City Tax</span>
+                    <span class="font-mono text-purple-300">${fmt$(est.localTax)} <span class="text-gray-500">(${est.localEffectiveRate.toFixed(2)}%)</span></span>
+                </div>` : ''}
+                <div class="pt-2 border-t border-gray-700/80 flex items-center justify-between">
+                    <div>
+                        <div class="text-[10px] uppercase tracking-wider text-gray-400 font-semibold">Combined Effective Rate</div>
+                        <div class="text-[11px] text-gray-400">Est. Annual Tax: <span class="font-mono text-white font-semibold">${fmt$(est.totalAnnualTax)}</span></div>
+                    </div>
+                    <div class="text-xl font-mono font-bold text-brand-300">${est.combinedEffectiveRate.toFixed(3)}%</div>
+                </div>
+            `;
+        }
+        if (applyBtn) {
+            applyBtn.textContent = `Apply ${est.combinedEffectiveRate.toFixed(3)}% to Tax Rate`;
+        }
+    } catch (err) {
+        if (breakdownEl) {
+            breakdownEl.innerHTML = `<div class="text-red-400 text-xs">Failed to compute tax rates: ${escapeHtml(String(err))}</div>`;
+        }
+    }
+};
+
+window.applyRetrievedTaxRate = function () {
+    if (!lastRetrievedTaxEstimate) return;
+    const taxInput = document.getElementById('tax-rate');
+    if (taxInput) {
+        taxInput.value = lastRetrievedTaxEstimate.combinedEffectiveRate.toFixed(3);
+    }
+    const yrSel = document.getElementById('bb-tax-year');
+    const activeYrEl = document.getElementById('active-tax-year');
+    if (yrSel && activeYrEl && activeYrEl.value !== yrSel.value && Array.from(activeYrEl.options).some(o => o.value === yrSel.value)) {
+        activeYrEl.value = yrSel.value;
+        if (typeof changeTaxYear === 'function') changeTaxYear();
+    }
+    calculateAndUpdateUI();
+    closeTaxRateModal();
+    if (typeof showToast === 'function') {
+        showToast(`Applied ${lastRetrievedTaxEstimate.combinedEffectiveRate.toFixed(3)}% (${lastRetrievedTaxEstimate.taxYearUsed} rates)`, 'success');
+    }
+};
