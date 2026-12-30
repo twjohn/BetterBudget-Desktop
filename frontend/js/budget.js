@@ -2943,8 +2943,6 @@ function calculateAndUpdateUI() {
     document.getElementById('sum-stipend').textContent = `+${fmt(stipend)}`;
     document.getElementById('sum-taxes').textContent = `-${fmt(taxes)}`;
     document.getElementById('sum-401k').textContent = `-${fmt(deduction401k)}`;
-    const dedRowEl = document.getElementById('monthly-deductions-cashflow-row');
-    if (dedRowEl) dedRowEl.classList.toggle('hidden', totalMonthlyDeductions <= 0);
     const sumDedEl = document.getElementById('sum-monthly-deductions');
     if (sumDedEl) sumDedEl.textContent = `-${fmt(totalMonthlyDeductions)}`;
     const yearDedEl = document.getElementById('year-monthly-deductions');
@@ -3004,12 +3002,14 @@ function calculateAndUpdateUI() {
     const updateQuickCalc = (prefix) => {
         const qGross = document.getElementById(prefix + '-gross-monthly');
         const qTax = document.getElementById(prefix + '-annual-tax');
+        const qDed = document.getElementById(prefix + '-deductions');
         const q401k = document.getElementById(prefix + '-401k-contrib');
         const qIra = document.getElementById(prefix + '-ira-contrib');
         const qSav = document.getElementById(prefix + '-savings-contrib');
 
         if (qGross) qGross.textContent = fmt(grossMonthly);
         if (qTax) qTax.textContent = `-${fmt(taxes * 12)}`;
+        if (qDed) qDed.textContent = `-${fmt(totalMonthlyDeductions)} / -${fmt(totalMonthlyDeductions * 12)}`;
         if (q401k) q401k.textContent = `${fmt(deduction401k)} / ${fmt(cappedYearly401k)}`;
         if (qIra) {
             let iraMonthlyDisplay = iraType === 'lumpsum' ? 0 : iraDeduction;

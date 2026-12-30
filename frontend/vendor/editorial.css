@@ -648,17 +648,20 @@ html, body {
 }
 
 /* Quick Calculations Summary strip inside Income & Contributions:
-   Always 5-across on 1 clean row when >= 520px; 2-col with full-width 5th tile when narrow (never a lonely orphan). */
+   6 balanced tiles: 6-across on wide, 3x2 on medium, 2x3 on narrow (never an orphan). */
 .bb-quick-calc-grid {
-    grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+    grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
+}
+
+@container maincol (max-width: 780px) {
+    .bb-quick-calc-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    }
 }
 
 @container maincol (max-width: 520px) {
     .bb-quick-calc-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-    }
-    .bb-quick-calc-grid > :last-child {
-        grid-column: 1 / -1;
     }
 }
 

@@ -692,10 +692,10 @@ async function forceSync() {
             setText('sum-taxes', `-${fmt(c.taxes)}`);
             setText('sum-401k', `-${fmt(c.deduction_401k_monthly)}`);
             const dedTot = Number(c.monthly_deductions_total) || 0;
-            const dedRow = document.getElementById('monthly-deductions-cashflow-row');
-            if (dedRow) dedRow.classList.toggle('hidden', dedTot <= 0);
             setText('sum-monthly-deductions', `-${fmt(dedTot)}`);
             setText('year-monthly-deductions', `-${fmt(dedTot * 12)}/yr`);
+            setText('quick-deductions', `-${fmt(dedTot)} / -${fmt(dedTot * 12)}`);
+            setText('condensed-deductions', `-${fmt(dedTot)} / -${fmt(dedTot * 12)}`);
             setText('sum-net', fmt(c.net_income));
             setText('sum-ira', `-${fmt(c.ira_monthly_cash_flow)}`);
             setText('sum-savings', `-${fmt(c.savings_monthly)}`);

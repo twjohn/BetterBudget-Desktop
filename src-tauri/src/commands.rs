@@ -258,6 +258,8 @@ pub fn calculate_budget_cmd(
             "total_gross_monthly": calc.total_gross_monthly,
             "deduction_401k_monthly": calc.deduction_401k_monthly,
             "annual_401k": calc.annual_401k,
+            "pretax_deductions_monthly": calc.pretax_deductions_monthly,
+            "monthly_deductions_total": calc.monthly_deductions_total,
             "ira_monthly_cash_flow": calc.ira_monthly_cash_flow,
             "raw_annual_ira": calc.raw_annual_ira,
             "taxable_income_monthly": calc.taxable_income_monthly,
