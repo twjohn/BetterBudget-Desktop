@@ -1072,3 +1072,8 @@ html[data-privacy="1"] canvas {
     opacity: 0.45 !important;
 }
 
+/* Fluid collapsed Income & Contributions strip (zero overlap at any split width) */
+.bb-condensed-grid {
+    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)) !important;
+}
+
