@@ -1037,12 +1037,29 @@ body.bb-resizing {
 }
 
 /* Privacy / Discreet Mode (Ctrl+Shift+H) */
-html[data-privacy="1"] #hero-net-worth,
-html[data-privacy="1"] #hero-nw-delta,
+html[data-privacy="1"] [id^="sum-"],
+html[data-privacy="1"] [id^="proj-val-"],
+html[data-privacy="1"] [id^="quick-"],
+html[data-privacy="1"] [id^="condensed-"],
+html[data-privacy="1"] [id^="banner-"],
+html[data-privacy="1"] [id^="hero-"],
+html[data-privacy="1"] [id^="card-total-"],
+html[data-privacy="1"] [id^="cat-total-"],
+html[data-privacy="1"] [id^="subcat-total-"],
+html[data-privacy="1"] #needs-total,
+html[data-privacy="1"] #wants-total,
+html[data-privacy="1"] #debts-total,
+html[data-privacy="1"] #yearly-total,
+html[data-privacy="1"] #inline-purchases-total,
+html[data-privacy="1"] #sb-output,
+html[data-privacy="1"] #sb-baseline-summary,
+html[data-privacy="1"] #bb-budget-vs-actual,
+html[data-privacy="1"] #ret-table-body td,
 html[data-privacy="1"] .bb-hero-metrics .font-mono,
 html[data-privacy="1"] #top-summary-banner .font-mono,
 html[data-privacy="1"] #overview-content-wrapper .font-mono,
 html[data-privacy="1"] .tab-section .font-mono,
+html[data-privacy="1"] #bb-annual-summary-body .font-mono,
 html[data-privacy="1"] input[type="number"],
 html[data-privacy="1"] canvas {
     filter: blur(7px) !important;
