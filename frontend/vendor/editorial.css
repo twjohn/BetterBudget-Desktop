@@ -1081,16 +1081,25 @@ html[data-privacy="1"] canvas {
     grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)) !important;
 }
 
-/* Account Balances: responsive Checking / Savings / Retirement columns */
+/* Account Balances & Credit Cards/Loans: always 3-across when >= 760px, 1-col stack when narrow (never an awkward 2+1 orphan row) */
 .bb-accounts-cols {
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)) !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
     align-items: start;
+}
+
+@container maincol (max-width: 759px) {
+    .bb-accounts-cols {
+        grid-template-columns: minmax(0, 1fr) !important;
+    }
 }
 
 .bb-acc-tag-select {
     background-color: rgb(var(--color-gray-900)) !important;
     font-size: 10px !important;
     line-height: 1.2 !important;
+    width: auto !important;
+    max-width: 112px;
+    text-overflow: ellipsis;
 }
 
 /* Monthly Deductions responsive grid inside Income & Contributions */

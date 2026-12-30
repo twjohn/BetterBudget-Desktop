@@ -2804,7 +2804,7 @@ function renderAccounts() {
                         ${curKey === 'untagged' ? '<option value="" selected>Untagged</option>' : ''}
                         <option value="Checking" ${curKey === 'checking' ? 'selected' : ''}>Checking</option>
                         <option value="Savings" ${curKey === 'savings' ? 'selected' : ''}>Savings</option>
-                        <option value="Retirement & Investment" ${curKey === 'retirement' ? 'selected' : ''}>Retirement & Investment</option>
+                        <option value="Retirement & Investment" ${curKey === 'retirement' ? 'selected' : ''}>Retire / Inv</option>
                     </select>
                 `;
 
@@ -2863,19 +2863,19 @@ function renderAccounts() {
                         ${histBtnHtml}
                     </div>
 
-                    <div class="flex items-center gap-1.5 w-full border-t border-gray-800/60 pt-2">
-                        <div class="relative flex items-center flex-1 min-w-[104px]">
+                    <div class="flex items-center gap-1 w-full border-t border-gray-800/60 pt-2">
+                        <div class="relative flex items-center flex-1 min-w-0">
                             <input type="text" id="acc-date-${acc.id}" value="${today}" placeholder="YYYY-MM-DD"
                                 onchange="commitHybridDate(this)"
-                                class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-2 pr-6 text-[11px] text-gray-300 font-mono focus:border-brand-500 outline-none" title="Type date (YYYY-MM-DD or MM/DD/YYYY) or click calendar">
+                                class="w-full min-w-0 bg-gray-800 border border-gray-700 rounded py-1 pl-1.5 pr-5 text-[11px] text-gray-300 font-mono focus:border-brand-500 outline-none" title="Type date (YYYY-MM-DD or MM/DD/YYYY) or click calendar">
                             <input type="date" value="${today}" tabindex="-1"
                                 onchange="syncHybridDateFromPicker(this)"
                                 class="sr-only pointer-events-none">
-                            <button type="button" onclick="openHybridDatePicker(this)" class="absolute right-1.5 text-gray-400 hover:text-brand-300 p-0.5" title="Open date picker">
+                            <button type="button" onclick="openHybridDatePicker(this)" class="absolute right-1 text-gray-400 hover:text-brand-300 p-0.5" title="Open date picker">
                                 <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
                             </button>
                         </div>
-                        <div class="relative w-24 flex-shrink-0">
+                        <div class="relative w-20 flex-shrink-0">
                             <span class="absolute left-1.5 top-1 text-gray-500 text-[11px]">$</span>
                             <input type="number" id="acc-bal-${acc.id}" class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-4 pr-1 text-[11px] text-gray-300 focus:border-brand-500 outline-none font-mono" placeholder="Bal">
                         </div>
