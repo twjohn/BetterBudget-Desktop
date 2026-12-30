@@ -3514,7 +3514,6 @@
         wireRowPhotoDrop('physical-assets-list', 'data-asset-id', 'uploadAssetImages');
         wrapAutoFocus('addItem', (cat) => `#${cat}-list`);
         wrapAutoFocus('addPurchase', '#purchases-list');
-        wrapAutoFocus('addAccount', '#accounts-list');
         wrapAutoFocus('addCreditCard', '#credit-cards-list');
     }, 1200);
 })();
