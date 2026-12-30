@@ -921,9 +921,25 @@ function normalizeCreditTagKey(rawTag) {
 
 function updateCreditColumnSubtotals() {
     const totals = { credit_card: 0, store_card: 0, loans: 0, untagged: 0 };
+    let totalCardBal = 0;
+    let totalCardLim = 0;
     creditCardsData.forEach(cc => {
         const key = normalizeCreditTagKey(cc.tag);
-        totals[key] += Number(cc.balance || 0);
+        const bal = Number(cc.balance || 0);
+        const lim = Number(cc.creditLimit || 0);
+        totals[key] += bal;
+        if (lim > 0 && key !== 'loans') {
+            totalCardBal += Math.max(0, bal);
+            totalCardLim += lim;
+        }
+        const barEl = document.getElementById(`cc-util-bar-${cc.id}`);
+        const lblEl = document.getElementById(`cc-util-lbl-${cc.id}`);
+        if (barEl && lblEl && lim > 0) {
+            const pct = Math.max(0, (bal / lim) * 100);
+            barEl.style.width = `${Math.min(100, pct).toFixed(1)}%`;
+            barEl.className = `h-full rounded-full transition-all duration-200 ${pct < 10 ? 'bg-emerald-400' : (pct <= 30 ? 'bg-amber-400' : 'bg-rose-400')}`;
+            lblEl.textContent = `${pct.toFixed(1)}% of $${lim.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+        }
     });
     Object.keys(totals).forEach(key => {
         const el = document.getElementById(`cc-col-total-${key}`);
@@ -931,6 +947,39 @@ function updateCreditColumnSubtotals() {
             el.textContent = `($${totals[key].toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`;
         }
     });
+    const utilBadge = document.getElementById('card-util-creditcards');
+    if (utilBadge) {
+        if (totalCardLim > 0) {
+            const pct = (totalCardBal / totalCardLim) * 100;
+            const cls = pct < 10
+                ? 'text-emerald-300 bg-emerald-400/10 border-emerald-400/25'
+                : (pct <= 30 ? 'text-amber-300 bg-amber-400/10 border-amber-400/25' : 'text-rose-300 bg-rose-400/10 border-rose-400/25');
+            utilBadge.className = `text-[11px] font-mono font-semibold px-2 py-0.5 rounded border w-fit ${cls}`;
+            utilBadge.textContent = `Util: ${pct.toFixed(1)}%`;
+        } else {
+            utilBadge.className = 'hidden';
+        }
+    }
+}
+
+let draggedCreditId = null;
+
+function handleCreditDropOnColumn(targetTag, targetId) {
+    if (!draggedCreditId) return;
+    const fromIdx = creditCardsData.findIndex(c => c.id === draggedCreditId);
+    if (fromIdx === -1) return;
+    const [moved] = creditCardsData.splice(fromIdx, 1);
+    if (targetTag) moved.tag = targetTag;
+    if (targetId && targetId !== draggedCreditId) {
+        const toIdx = creditCardsData.findIndex(c => c.id === targetId);
+        if (toIdx >= 0) creditCardsData.splice(toIdx, 0, moved);
+        else creditCardsData.unshift(moved);
+    } else {
+        creditCardsData.unshift(moved);
+    }
+    draggedCreditId = null;
+    renderCreditCards();
+    if (typeof scheduleBackgroundSync === 'function') scheduleBackgroundSync();
 }
 
 function renderCreditCards() {
@@ -971,8 +1020,22 @@ function renderCreditCards() {
         const colTotal = items.reduce((sum, cc) => sum + (Number(cc.balance) || 0), 0);
 
         const colEl = document.createElement('div');
-        colEl.className = 'bb-account-col flex flex-col gap-2 min-w-0';
+        colEl.className = 'bb-account-col flex flex-col gap-2 min-w-0 rounded-lg transition';
         colEl.dataset.creditCol = col.key;
+        if (col.tagValue) {
+            colEl.addEventListener('dragover', (e) => {
+                if (!draggedCreditId) return;
+                e.preventDefault();
+                colEl.classList.add('bb-drag-over');
+            });
+            colEl.addEventListener('dragleave', () => colEl.classList.remove('bb-drag-over'));
+            colEl.addEventListener('drop', (e) => {
+                if (!draggedCreditId) return;
+                e.preventDefault();
+                colEl.classList.remove('bb-drag-over');
+                handleCreditDropOnColumn(col.tagValue, null);
+            });
+        }
 
         const addBtnHtml = col.tagValue
             ? `<button type="button" onclick="addCreditCard('${col.tagValue}')" class="${col.addClass} px-2 py-0.5 rounded text-[11px] font-semibold transition whitespace-nowrap flex-shrink-0">+ Add</button>`
@@ -996,6 +1059,12 @@ function renderCreditCards() {
         } else {
             items.forEach(cc => {
                 const curKey = normalizeCreditTagKey(cc.tag);
+                const isLoan = curKey === 'loans';
+                const lim = Number(cc.creditLimit) || 0;
+                const bal = Number(cc.balance) || 0;
+                const utilPct = lim > 0 ? Math.max(0, (bal / lim) * 100) : 0;
+                const utilBarColor = utilPct < 10 ? 'bg-emerald-400' : (utilPct <= 30 ? 'bg-amber-400' : 'bg-rose-400');
+
                 const tagSelectHtml = `
                     <select onchange="updateCreditCardTag('${cc.id}', this.value)"
                         class="bb-acc-tag-select text-[10px] font-semibold uppercase tracking-wide rounded px-1.5 py-0.5 border cursor-pointer outline-none ${col.badgeClass}"
@@ -1007,11 +1076,48 @@ function renderCreditCards() {
                     </select>
                 `;
 
+                const utilHtml = (!isLoan && lim > 0) ? `
+                    <div class="space-y-1 pt-0.5">
+                        <div class="flex items-center justify-between text-[10px] text-gray-400">
+                            <span>Utilization</span>
+                            <span id="cc-util-lbl-${cc.id}" class="font-mono font-semibold text-gray-300">${utilPct.toFixed(1)}% of $${lim.toLocaleString('en-US', { maximumFractionDigits: 0 })}</span>
+                        </div>
+                        <div class="w-full h-1.5 bg-gray-800 rounded-full overflow-hidden">
+                            <div id="cc-util-bar-${cc.id}" class="h-full rounded-full transition-all duration-200 ${utilBarColor}" style="width: ${Math.min(100, utilPct).toFixed(1)}%"></div>
+                        </div>
+                    </div>
+                ` : '';
+
                 const row = document.createElement('div');
                 row.className = 'bg-gray-900/40 p-2.5 rounded-lg border border-gray-700/50 flex flex-col space-y-2 group min-w-0';
+                row.draggable = true;
+                row.addEventListener('dragstart', (e) => {
+                    if (['INPUT', 'SELECT', 'BUTTON'].includes(e.target.tagName)) { e.preventDefault(); return; }
+                    draggedCreditId = cc.id;
+                    e.dataTransfer.effectAllowed = 'move';
+                    row.classList.add('opacity-50');
+                });
+                row.addEventListener('dragend', () => {
+                    draggedCreditId = null;
+                    row.classList.remove('opacity-50');
+                    document.querySelectorAll('.bb-drag-over').forEach(el => el.classList.remove('bb-drag-over'));
+                });
+                row.addEventListener('dragover', (e) => {
+                    if (!draggedCreditId || draggedCreditId === cc.id) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                });
+                row.addEventListener('drop', (e) => {
+                    if (!draggedCreditId || draggedCreditId === cc.id) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    handleCreditDropOnColumn(col.tagValue || cc.tag, cc.id);
+                });
+
                 row.innerHTML = `
                     <div class="flex items-center justify-between gap-2 w-full min-w-0">
-                        <div class="flex items-center space-x-1.5 flex-1 min-w-0">
+                        <div class="flex items-center space-x-1 flex-1 min-w-0">
+                            <span class="text-gray-600 group-hover:text-gray-400 cursor-grab select-none text-[11px] leading-none pr-0.5" title="Drag to reorder or move column">⋮⋮</span>
                             <button onclick="deleteCreditCard('${cc.id}')" class="delete-action-btn text-gray-600 hover:text-rose-400 opacity-75 lg:opacity-0 group-hover:opacity-100 transition px-0.5 flex-shrink-0" title="Delete">
                                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                             </button>
@@ -1022,13 +1128,20 @@ function renderCreditCards() {
                         ${tagSelectHtml}
                     </div>
 
-                    <div class="grid grid-cols-3 gap-1.5 w-full border-t border-gray-800/60 pt-2">
+                    <div class="grid ${isLoan ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5 w-full border-t border-gray-800/60 pt-2">
                         <div class="relative min-w-0">
                             <span class="absolute left-1.5 top-1 text-gray-500 text-[11px]">$</span>
                             <input type="number" value="${cc.balance}"
                                 oninput="updateCreditCardBalance('${cc.id}', this.value)"
                                 class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-4 pr-1 text-xs text-rose-400 font-mono focus:border-brand-500 outline-none" placeholder="0.00" title="Current Balance">
                         </div>
+                        ${!isLoan ? `
+                        <div class="relative min-w-0">
+                            <span class="absolute left-1.5 top-1 text-gray-500 text-[10px]">Lim</span>
+                            <input type="number" value="${cc.creditLimit || ''}"
+                                oninput="updateCreditCardField('${cc.id}', 'creditLimit', this.value)"
+                                class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-7 pr-1 text-xs text-gray-300 font-mono focus:border-brand-500 outline-none" placeholder="Limit" title="Credit Limit ($)">
+                        </div>` : ''}
                         <div class="relative min-w-0">
                             <input type="number" step="0.01" value="${cc.apr || ''}"
                                 oninput="updateCreditCardField('${cc.id}', 'apr', this.value)"
@@ -1042,6 +1155,7 @@ function renderCreditCards() {
                                 class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-8 pr-1 text-xs text-gray-300 font-mono focus:border-brand-500 outline-none" placeholder="auto" title="Minimum Monthly Payment">
                         </div>
                     </div>
+                    ${utilHtml}
                 `;
                 listWrap.appendChild(row);
             });
@@ -1051,6 +1165,7 @@ function renderCreditCards() {
         container.appendChild(colEl);
     });
 
+    updateCreditColumnSubtotals();
     toggleBackgroundLocks(isBackgroundProcessActive);
     restoreScrollState(savedScroll);
 }
@@ -1100,7 +1215,13 @@ function updateCreditCardBalance(id, val) {
 function updateCreditCardField(id, field, val) {
     const cc = creditCardsData.find(c => c.id === id);
     if (cc) {
+        const hadLimit = Number(cc.creditLimit || 0) > 0;
         cc[field] = parseFloat(val) || 0;
+        if (field === 'creditLimit') {
+            const hasLimitNow = Number(cc.creditLimit || 0) > 0;
+            if (hadLimit !== hasLimitNow) renderCreditCards();
+            else updateCreditColumnSubtotals();
+        }
         if (typeof renderDebtPayoffPlanner === 'function') renderDebtPayoffPlanner();
         if (typeof scheduleBackgroundSync === 'function') scheduleBackgroundSync();
     }
@@ -2409,6 +2530,129 @@ function normalizeAccountTagKey(rawTag) {
     return 'untagged';
 }
 
+let draggedAccountId = null;
+
+function handleAccountDropOnColumn(targetTag, targetId) {
+    if (!draggedAccountId) return;
+    const fromIdx = accountsData.findIndex(a => a.id === draggedAccountId);
+    if (fromIdx === -1) return;
+    const [moved] = accountsData.splice(fromIdx, 1);
+    if (targetTag) moved.tag = targetTag;
+    if (targetId && targetId !== draggedAccountId) {
+        const toIdx = accountsData.findIndex(a => a.id === targetId);
+        if (toIdx >= 0) accountsData.splice(toIdx, 0, moved);
+        else accountsData.unshift(moved);
+    } else {
+        accountsData.unshift(moved);
+    }
+    draggedAccountId = null;
+    renderAccounts();
+    if (typeof scheduleBackgroundSync === 'function') scheduleBackgroundSync();
+}
+
+function buildAccountSparklineSvg(history) {
+    if (!Array.isArray(history) || history.length < 2) return '';
+    // history is sorted newest-first; reverse for chronological left-to-right
+    const pts = [...history].slice(0, 14).reverse().map(h => Number(h.balance) || 0);
+    const min = Math.min(...pts);
+    const max = Math.max(...pts);
+    const span = max - min || 1;
+    const w = 52;
+    const h = 16;
+    const coords = pts.map((v, i) => {
+        const x = (i / (pts.length - 1)) * w;
+        const y = h - 2 - ((v - min) / span) * (h - 4);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(' ');
+    const up = pts[pts.length - 1] >= pts[0];
+    const stroke = up ? '#6BBF9B' : '#DF7A66';
+    return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="shrink-0 opacity-85" title="Balance trend (${pts.length} logs)"><polyline fill="none" stroke="${stroke}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" points="${coords}" /></svg>`;
+}
+
+function ensureAccountHistoryModalDom() {
+    let ov = document.getElementById('bb-acc-history-overlay');
+    if (ov) return ov;
+    ov = document.createElement('div');
+    ov.id = 'bb-acc-history-overlay';
+    ov.className = 'hidden fixed inset-0 z-[290] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4';
+    ov.innerHTML = `
+        <div class="bg-gray-800 border border-gray-700 rounded-xl shadow-2xl max-w-md w-full max-h-[80vh] flex flex-col overflow-hidden">
+            <div class="flex items-center justify-between px-4 py-3 border-b border-gray-700/80">
+                <div>
+                    <h3 id="bb-acc-hist-title" class="text-sm font-semibold text-white">Account History</h3>
+                    <p id="bb-acc-hist-sub" class="text-[11px] text-gray-400"></p>
+                </div>
+                <button type="button" onclick="closeAccountHistoryModal()" class="text-gray-400 hover:text-white px-2 py-1 rounded hover:bg-gray-700/60 text-sm">✕</button>
+            </div>
+            <div id="bb-acc-hist-list" class="flex-1 min-h-0 overflow-y-auto p-3 space-y-1.5"></div>
+            <div class="px-4 py-2.5 border-t border-gray-700/80 bg-gray-900/40 flex justify-end">
+                <button type="button" onclick="closeAccountHistoryModal()" class="px-3 py-1 rounded text-xs font-medium text-gray-300 hover:text-white bg-gray-700/70 hover:bg-gray-700 transition">Done</button>
+            </div>
+        </div>
+    `;
+    ov.addEventListener('click', (e) => { if (e.target === ov) closeAccountHistoryModal(); });
+    document.body.appendChild(ov);
+    return ov;
+}
+
+window.openAccountHistoryModal = function (accId) {
+    const acc = accountsData.find(a => a.id === accId);
+    if (!acc) return;
+    const ov = ensureAccountHistoryModalDom();
+    ov.dataset.accId = accId;
+    document.getElementById('bb-acc-hist-title').textContent = `${acc.name || 'Account'} — Balance History`;
+    document.getElementById('bb-acc-hist-sub').textContent = `${(acc.history || []).length} logged entries`;
+    renderAccountHistoryModalList(acc);
+    ov.classList.remove('hidden');
+};
+
+function renderAccountHistoryModalList(acc) {
+    const list = document.getElementById('bb-acc-hist-list');
+    if (!list) return;
+    acc.history.sort((a, b) => new Date(b.date) - new Date(a.date));
+    if (acc.history.length === 0) {
+        list.innerHTML = `<div class="text-xs text-gray-500 italic text-center py-6">No balance entries logged yet.</div>`;
+        return;
+    }
+    list.innerHTML = acc.history.map((h, idx) => `
+        <div class="flex items-center gap-2 bg-gray-900/60 px-2.5 py-1.5 rounded border border-gray-700/50">
+            <input type="text" value="${escapeHtml(h.date)}" onchange="updateAccountHistoryEntry('${acc.id}', ${idx}, 'date', this.value)"
+                class="w-28 bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs font-mono text-gray-200 outline-none focus:border-brand-500">
+            <div class="relative flex-1">
+                <span class="absolute left-2 top-1 text-gray-500 text-xs">$</span>
+                <input type="number" step="0.01" value="${h.balance}" onchange="updateAccountHistoryEntry('${acc.id}', ${idx}, 'balance', this.value)"
+                    class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-5 pr-2 text-xs font-mono text-white outline-none focus:border-brand-500">
+            </div>
+            <button type="button" onclick="deleteAccountHistoryEntry('${acc.id}', ${idx})" class="text-gray-500 hover:text-rose-400 px-1 text-xs" title="Delete entry">✕</button>
+        </div>
+    `).join('');
+}
+
+window.updateAccountHistoryEntry = function (accId, idx, field, val) {
+    const acc = accountsData.find(a => a.id === accId);
+    if (!acc || !acc.history[idx]) return;
+    if (field === 'balance') acc.history[idx].balance = parseFloat(val) || 0;
+    else acc.history[idx].date = String(val || '').trim();
+    renderAccountHistoryModalList(acc);
+    renderAccounts();
+    calculateAndUpdateUI();
+};
+
+window.deleteAccountHistoryEntry = function (accId, idx) {
+    const acc = accountsData.find(a => a.id === accId);
+    if (!acc || !acc.history[idx]) return;
+    acc.history.splice(idx, 1);
+    document.getElementById('bb-acc-hist-sub').textContent = `${acc.history.length} logged entries`;
+    renderAccountHistoryModalList(acc);
+    renderAccounts();
+    calculateAndUpdateUI();
+};
+
+window.closeAccountHistoryModal = function () {
+    const ov = document.getElementById('bb-acc-history-overlay');
+    if (ov) ov.classList.add('hidden');
+};
+
 function renderAccounts() {
     const container = document.getElementById('accounts-list');
     if(!container) return;
@@ -2461,8 +2705,22 @@ function renderAccounts() {
         }, 0);
 
         const colEl = document.createElement('div');
-        colEl.className = 'bb-account-col flex flex-col gap-2 min-w-0';
+        colEl.className = 'bb-account-col flex flex-col gap-2 min-w-0 rounded-lg transition';
         colEl.dataset.accountCol = col.key;
+        if (col.tagValue) {
+            colEl.addEventListener('dragover', (e) => {
+                if (!draggedAccountId) return;
+                e.preventDefault();
+                colEl.classList.add('bb-drag-over');
+            });
+            colEl.addEventListener('dragleave', () => colEl.classList.remove('bb-drag-over'));
+            colEl.addEventListener('drop', (e) => {
+                if (!draggedAccountId) return;
+                e.preventDefault();
+                colEl.classList.remove('bb-drag-over');
+                handleAccountDropOnColumn(col.tagValue, null);
+            });
+        }
 
         const addBtnHtml = col.tagValue
             ? `<button type="button" onclick="addAccount('${col.tagValue}')" class="${col.addClass} px-2 py-0.5 rounded text-[11px] font-semibold transition whitespace-nowrap flex-shrink-0">+ Add</button>`
@@ -2529,11 +2787,41 @@ function renderAccounts() {
                             class="text-[10px] font-medium text-gray-500 hover:text-amber-300 border border-dashed border-gray-700 hover:border-amber-400/40 rounded px-1.5 py-0.5 transition"
                             title="Tag this account as expecting a tax document (1099, 5498, etc.)">+ Tax Doc</button>`;
 
+                const sparkSvg = buildAccountSparklineSvg(acc.history);
+                const histBtnHtml = acc.history.length > 0
+                    ? `<button type="button" onclick="openAccountHistoryModal('${acc.id}')" class="text-[10px] font-mono text-gray-400 hover:text-brand-300 underline decoration-dotted underline-offset-2 transition" title="View or edit balance history (${acc.history.length} entries)">${dateStr} (${acc.history.length})</button>`
+                    : `<span class="text-gray-500 font-mono truncate">${dateStr}</span>`;
+
                 const row = document.createElement('div');
                 row.className = 'bg-gray-900/40 p-2.5 rounded-lg border border-gray-700/50 flex flex-col space-y-2 group min-w-0';
+                row.draggable = true;
+                row.addEventListener('dragstart', (e) => {
+                    if (['INPUT', 'SELECT', 'BUTTON'].includes(e.target.tagName)) { e.preventDefault(); return; }
+                    draggedAccountId = acc.id;
+                    e.dataTransfer.effectAllowed = 'move';
+                    row.classList.add('opacity-50');
+                });
+                row.addEventListener('dragend', () => {
+                    draggedAccountId = null;
+                    row.classList.remove('opacity-50');
+                    document.querySelectorAll('.bb-drag-over').forEach(el => el.classList.remove('bb-drag-over'));
+                });
+                row.addEventListener('dragover', (e) => {
+                    if (!draggedAccountId || draggedAccountId === acc.id) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                });
+                row.addEventListener('drop', (e) => {
+                    if (!draggedAccountId || draggedAccountId === acc.id) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    handleAccountDropOnColumn(col.tagValue || acc.tag, acc.id);
+                });
+
                 row.innerHTML = `
                     <div class="flex items-center justify-between gap-2 w-full min-w-0">
-                        <div class="flex items-center space-x-1.5 min-w-0 flex-1">
+                        <div class="flex items-center space-x-1 min-w-0 flex-1">
+                            <span class="text-gray-600 group-hover:text-gray-400 cursor-grab select-none text-[11px] leading-none pr-0.5" title="Drag to reorder or move column">⋮⋮</span>
                             <button onclick="deleteAccount('${acc.id}')" class="delete-action-btn text-gray-600 hover:text-red-400 opacity-75 lg:opacity-0 group-hover:opacity-100 transition px-0.5 flex-shrink-0" title="Delete account">
                                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                             </button>
@@ -2541,9 +2829,12 @@ function renderAccounts() {
                                 oninput="updateAccountName('${acc.id}', this.value)"
                                 class="bg-transparent font-medium text-white border-b border-transparent hover:border-gray-600 focus:border-brand-500 outline-none text-sm w-full min-w-0 placeholder-gray-600 truncate" placeholder="Account Name">
                         </div>
-                        <div class="flex flex-col items-end flex-shrink-0">
-                            <span class="font-mono text-gray-100 text-sm font-semibold">${balFmt}</span>
-                            ${deltaHtml}
+                        <div class="flex items-center gap-2 flex-shrink-0">
+                            ${sparkSvg}
+                            <div class="flex flex-col items-end">
+                                <span class="font-mono text-gray-100 text-sm font-semibold">${balFmt}</span>
+                                ${deltaHtml}
+                            </div>
                         </div>
                     </div>
 
@@ -2552,7 +2843,7 @@ function renderAccounts() {
                             ${tagSelectHtml}
                             ${taxDocHtml}
                         </div>
-                        <span class="text-gray-400 font-mono truncate">${dateStr}</span>
+                        ${histBtnHtml}
                     </div>
 
                     <div class="flex items-center gap-1.5 w-full border-t border-gray-800/60 pt-2">
@@ -3114,6 +3405,7 @@ if (document.getElementById('card-total-assets')) document.getElementById('card-
     if (document.getElementById('banner-accounts')) document.getElementById('banner-accounts').textContent = fmt(totalAccounts);
     if (document.getElementById('banner-credit')) document.getElementById('banner-credit').textContent = fmt(totalCreditCards);
     if (document.getElementById('banner-assets')) document.getElementById('banner-assets').textContent = fmt(totalAssets);
+    if (typeof renderAllTagFilterChips === 'function') renderAllTagFilterChips();
 
     // --- RETIREMENT PROJECTIONS (Instant Frontend Calculation) ---
     const retCurrentAge = parseInt(document.getElementById('ret-current-age')?.value) || 30;
@@ -3844,5 +4136,273 @@ window.applyRetrievedTaxRate = function () {
     closeTaxRateModal();
     if (typeof showToast === 'function') {
         showToast(`Applied ${lastRetrievedTaxEstimate.combinedEffectiveRate.toFixed(3)}% (${lastRetrievedTaxEstimate.taxYearUsed} rates)`, 'success');
+    }
+};
+
+
+// --- 1-CLICK TAG FILTER CHIPS (EXPENSES, PURCHASES, ASSETS) ---
+function renderTagChipBar(containerId, countsMap, activeQuery, onSelectFnName) {
+    const el = document.getElementById(containerId);
+    if (!el) return;
+    const entries = Object.entries(countsMap).sort((a, b) => b[1] - a[1]).slice(0, 12);
+    if (entries.length === 0) {
+        el.classList.add('hidden');
+        el.innerHTML = '';
+        return;
+    }
+    el.classList.remove('hidden');
+    const cur = String(activeQuery || '').trim().toLowerCase();
+    const allActive = !cur;
+    let html = `<button type="button" onclick="${onSelectFnName}('')" class="px-2 py-0.5 rounded-full text-[10px] font-semibold border transition ${allActive ? 'bg-brand-600 text-white border-brand-500' : 'bg-gray-900/70 text-gray-400 border-gray-700 hover:text-white'}">All</button>`;
+    entries.forEach(([tag, count]) => {
+        const cleanTag = tag.replace(/^#/, '');
+        const isActive = cur === cleanTag.toLowerCase() || cur === `#${cleanTag.toLowerCase()}`;
+        const safeArg = cleanTag.replace(/'/g, "\\'");
+        html += `<button type="button" onclick="${onSelectFnName}('${isActive ? '' : safeArg}')" class="px-2 py-0.5 rounded-full text-[10px] font-medium border transition ${isActive ? 'bg-brand-600 text-white border-brand-500' : 'bg-gray-900/70 text-gray-300 border-gray-700/80 hover:border-brand-400/60 hover:text-white'}">#${escapeHtml(cleanTag)} <span class="opacity-65 font-mono">${count}</span></button>`;
+    });
+    el.innerHTML = html;
+}
+
+window.renderAllTagFilterChips = function () {
+    const expCounts = {};
+    ['needs', 'wants', 'debts', 'yearly'].forEach(cat => {
+        (expenseData?.[cat] || []).forEach(it => {
+            (Array.isArray(it.tags) ? it.tags : []).forEach(t => {
+                const k = String(t || '').trim();
+                if (k) expCounts[k] = (expCounts[k] || 0) + 1;
+            });
+        });
+    });
+    renderTagChipBar('expense-tag-chips', expCounts, expenseSearchQuery, 'selectExpenseTagChip');
+
+    const purCounts = {};
+    (purchasesData || []).forEach(p => {
+        (Array.isArray(p.tags) ? p.tags : []).forEach(t => {
+            const k = String(t || '').trim();
+            if (k) purCounts[k] = (purCounts[k] || 0) + 1;
+        });
+    });
+    renderTagChipBar('purchase-tag-chips', purCounts, purchaseSearchQuery, 'selectPurchaseTagChip');
+
+    const assetCounts = {};
+    (physicalAssetsData || []).forEach(cat => {
+        const scan = (items) => (items || []).forEach(it => {
+            (Array.isArray(it.tags) ? it.tags : []).forEach(t => {
+                const k = String(t || '').trim();
+                if (k) assetCounts[k] = (assetCounts[k] || 0) + 1;
+            });
+        });
+        scan(cat.items);
+        (cat.subcategories || []).forEach(sc => scan(sc.items));
+    });
+    renderTagChipBar('asset-tag-chips', assetCounts, assetSearchQuery, 'selectAssetTagChip');
+};
+
+window.selectExpenseTagChip = function (tag) {
+    const inp = document.getElementById('expense-search');
+    if (inp) inp.value = tag;
+    handleExpenseSearch(tag);
+    setTimeout(renderAllTagFilterChips, 50);
+};
+
+window.selectPurchaseTagChip = function (tag) {
+    const inp = document.getElementById('purchase-search');
+    if (inp) inp.value = tag;
+    handlePurchaseSearch(tag);
+    setTimeout(renderAllTagFilterChips, 50);
+};
+
+window.selectAssetTagChip = function (tag) {
+    const inp = document.getElementById('asset-search');
+    if (inp) inp.value = tag;
+    handleAssetSearch(tag);
+    setTimeout(renderAllTagFilterChips, 50);
+};
+
+// --- QUICK-ADD MODAL FROM ANYWHERE (Ctrl+N) ---
+let quickAddActiveTab = 'purchase';
+
+function ensureQuickAddModalDom() {
+    let ov = document.getElementById('bb-quick-add-overlay');
+    if (ov) return ov;
+    ov = document.createElement('div');
+    ov.id = 'bb-quick-add-overlay';
+    ov.className = 'hidden fixed inset-0 z-[295] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4';
+    ov.innerHTML = `
+        <div class="bg-gray-800 border border-gray-700 rounded-xl shadow-2xl max-w-md w-full overflow-hidden flex flex-col">
+            <div class="flex items-center justify-between px-5 py-3 border-b border-gray-700/80">
+                <div class="flex items-center gap-2">
+                    <span class="text-sm font-semibold text-white">Quick Add</span>
+                    <span class="text-[10px] font-mono text-gray-400 bg-gray-900 border border-gray-700 px-1.5 py-0.5 rounded">Ctrl+N</span>
+                </div>
+                <button type="button" onclick="closeQuickAddModal()" class="text-gray-400 hover:text-white px-2 py-0.5 rounded hover:bg-gray-700/60 text-sm">✕</button>
+            </div>
+            <div class="px-5 pt-3">
+                <div class="grid grid-cols-3 gap-1 bg-gray-900 p-1 rounded-lg border border-gray-700/70">
+                    <button type="button" data-qa-tab="purchase" onclick="switchQuickAddTab('purchase')" class="qa-tab-btn py-1.5 rounded text-xs font-semibold bg-brand-600 text-white transition">Purchase</button>
+                    <button type="button" data-qa-tab="balance" onclick="switchQuickAddTab('balance')" class="qa-tab-btn py-1.5 rounded text-xs font-semibold text-gray-400 hover:text-white transition">Account Bal</button>
+                    <button type="button" data-qa-tab="expense" onclick="switchQuickAddTab('expense')" class="qa-tab-btn py-1.5 rounded text-xs font-semibold text-gray-400 hover:text-white transition">Expense</button>
+                </div>
+            </div>
+            <form id="bb-quick-add-form" onsubmit="submitQuickAddForm(event)" class="p-5 space-y-3">
+                <div id="qa-panel-purchase" class="space-y-3">
+                    <div>
+                        <label class="text-[10px] uppercase tracking-wider text-gray-400 font-semibold block mb-1">Item / Merchant</label>
+                        <input type="text" id="qa-pur-name" placeholder="e.g. Grocery Run" class="w-full bg-gray-900 border border-gray-700 rounded py-1.5 px-2.5 text-sm text-white outline-none focus:border-brand-500">
+                    </div>
+                    <div class="grid grid-cols-2 gap-2.5">
+                        <div>
+                            <label class="text-[10px] uppercase tracking-wider text-gray-400 font-semibold block mb-1">Amount ($)</label>
+                            <input type="number" step="0.01" id="qa-pur-price" placeholder="0.00" class="w-full bg-gray-900 border border-gray-700 rounded py-1.5 px-2.5 text-sm font-mono text-white outline-none focus:border-brand-500">
+                        </div>
+                        <div>
+                            <label class="text-[10px] uppercase tracking-wider text-gray-400 font-semibold block mb-1">Category</label>
+                            <select id="qa-pur-cat" class="w-full bg-gray-900 border border-gray-700 rounded py-1.5 px-2 text-xs text-white outline-none cursor-pointer">
+                                <option value="need">Need</option>
+                                <option value="want">Want</option>
+                                <option value="other" selected>Other</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="text-[10px] uppercase tracking-wider text-gray-400 font-semibold block mb-1">Date</label>
+                        <input type="date" id="qa-pur-date" class="w-full bg-gray-900 border border-gray-700 rounded py-1.5 px-2.5 text-xs font-mono text-white outline-none focus:border-brand-500">
+                    </div>
+                </div>
+
+                <div id="qa-panel-balance" class="hidden space-y-3">
+                    <div>
+                        <label class="text-[10px] uppercase tracking-wider text-gray-400 font-semibold block mb-1">Account</label>
+                        <select id="qa-bal-account" class="w-full bg-gray-900 border border-gray-700 rounded py-1.5 px-2 text-xs text-white outline-none cursor-pointer"></select>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2.5">
+                        <div>
+                            <label class="text-[10px] uppercase tracking-wider text-gray-400 font-semibold block mb-1">New Balance ($)</label>
+                            <input type="number" step="0.01" id="qa-bal-amount" placeholder="0.00" class="w-full bg-gray-900 border border-gray-700 rounded py-1.5 px-2.5 text-sm font-mono text-white outline-none focus:border-brand-500">
+                        </div>
+                        <div>
+                            <label class="text-[10px] uppercase tracking-wider text-gray-400 font-semibold block mb-1">Date</label>
+                            <input type="date" id="qa-bal-date" class="w-full bg-gray-900 border border-gray-700 rounded py-1.5 px-2 text-xs font-mono text-white outline-none focus:border-brand-500">
+                        </div>
+                    </div>
+                </div>
+
+                <div id="qa-panel-expense" class="hidden space-y-3">
+                    <div>
+                        <label class="text-[10px] uppercase tracking-wider text-gray-400 font-semibold block mb-1">Expense Name</label>
+                        <input type="text" id="qa-exp-name" placeholder="e.g. Streaming Service" class="w-full bg-gray-900 border border-gray-700 rounded py-1.5 px-2.5 text-sm text-white outline-none focus:border-brand-500">
+                    </div>
+                    <div class="grid grid-cols-2 gap-2.5">
+                        <div>
+                            <label class="text-[10px] uppercase tracking-wider text-gray-400 font-semibold block mb-1">Amount ($)</label>
+                            <input type="number" step="0.01" id="qa-exp-amount" placeholder="0.00" class="w-full bg-gray-900 border border-gray-700 rounded py-1.5 px-2.5 text-sm font-mono text-white outline-none focus:border-brand-500">
+                        </div>
+                        <div>
+                            <label class="text-[10px] uppercase tracking-wider text-gray-400 font-semibold block mb-1">Bucket</label>
+                            <select id="qa-exp-cat" class="w-full bg-gray-900 border border-gray-700 rounded py-1.5 px-2 text-xs text-white outline-none cursor-pointer">
+                                <option value="needs">Monthly Need</option>
+                                <option value="wants">Monthly Want</option>
+                                <option value="debts">Monthly Debt</option>
+                                <option value="yearly">One-Time Yearly</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="pt-2 flex justify-end gap-2 border-t border-gray-700/70">
+                    <button type="button" onclick="closeQuickAddModal()" class="px-3 py-1.5 rounded text-xs font-medium text-gray-300 hover:text-white bg-gray-700/70 hover:bg-gray-700 transition">Cancel</button>
+                    <button type="submit" class="px-4 py-1.5 rounded text-xs font-semibold text-white bg-brand-600 hover:bg-brand-500 transition shadow">Add Entry</button>
+                </div>
+            </form>
+        </div>
+    `;
+    ov.addEventListener('click', (e) => { if (e.target === ov) closeQuickAddModal(); });
+    document.body.appendChild(ov);
+    return ov;
+}
+
+window.switchQuickAddTab = function (tab) {
+    quickAddActiveTab = tab;
+    document.querySelectorAll('.qa-tab-btn').forEach(btn => {
+        const active = btn.dataset.qaTab === tab;
+        btn.className = active
+            ? 'qa-tab-btn py-1.5 rounded text-xs font-semibold bg-brand-600 text-white transition'
+            : 'qa-tab-btn py-1.5 rounded text-xs font-semibold text-gray-400 hover:text-white transition';
+    });
+    ['purchase', 'balance', 'expense'].forEach(t => {
+        const p = document.getElementById(`qa-panel-${t}`);
+        if (p) p.classList.toggle('hidden', t !== tab);
+    });
+    if (tab === 'purchase') document.getElementById('qa-pur-name')?.focus();
+    else if (tab === 'balance') document.getElementById('qa-bal-amount')?.focus();
+    else if (tab === 'expense') document.getElementById('qa-exp-name')?.focus();
+};
+
+window.openQuickAddModal = function (initialTab) {
+    const ov = ensureQuickAddModalDom();
+    const today = getTodayStr();
+    const pDate = document.getElementById('qa-pur-date');
+    const bDate = document.getElementById('qa-bal-date');
+    if (pDate) pDate.value = today;
+    if (bDate) bDate.value = today;
+
+    const accSel = document.getElementById('qa-bal-account');
+    if (accSel) {
+        accSel.innerHTML = (accountsData || []).length > 0
+            ? accountsData.map(a => `<option value="${a.id}">${escapeHtml(a.name || 'Account')}${a.tag ? ` (${escapeHtml(a.tag)})` : ''}</option>`).join('')
+            : '<option value="">No accounts yet</option>';
+    }
+
+    ov.classList.remove('hidden');
+    switchQuickAddTab(initialTab || quickAddActiveTab || 'purchase');
+};
+
+window.closeQuickAddModal = function () {
+    const ov = document.getElementById('bb-quick-add-overlay');
+    if (ov) ov.classList.add('hidden');
+};
+
+window.submitQuickAddForm = function (e) {
+    e.preventDefault();
+    if (quickAddActiveTab === 'purchase') {
+        const name = (document.getElementById('qa-pur-name')?.value || '').trim();
+        const price = parseFloat(document.getElementById('qa-pur-price')?.value) || 0;
+        const category = document.getElementById('qa-pur-cat')?.value || 'other';
+        const orderDate = document.getElementById('qa-pur-date')?.value || getTodayStr();
+        if (!name) return;
+        purchasesData.unshift({ id: 'pur_' + Date.now().toString(), name, category, orderNumber: '', purchasePrice: price, orderDate, tags: [] });
+        document.getElementById('qa-pur-name').value = '';
+        document.getElementById('qa-pur-price').value = '';
+        renderPurchases();
+        calculateAndUpdateUI();
+        closeQuickAddModal();
+        if (typeof showToast === 'function') showToast(`Added purchase "${name}"`, 'success');
+    } else if (quickAddActiveTab === 'balance') {
+        const accId = document.getElementById('qa-bal-account')?.value;
+        const bal = parseFloat(document.getElementById('qa-bal-amount')?.value);
+        const dt = document.getElementById('qa-bal-date')?.value || getTodayStr();
+        const acc = accountsData.find(a => a.id === accId);
+        if (!acc || isNaN(bal)) return;
+        acc.history = Array.isArray(acc.history) ? acc.history : [];
+        const existing = acc.history.find(h => h.date === dt);
+        if (existing) existing.balance = bal;
+        else acc.history.push({ date: dt, balance: bal });
+        document.getElementById('qa-bal-amount').value = '';
+        renderAccounts();
+        calculateAndUpdateUI();
+        closeQuickAddModal();
+        if (typeof showToast === 'function') showToast(`Logged $${bal.toLocaleString('en-US', { minimumFractionDigits: 2 })} for ${acc.name}`, 'success');
+    } else if (quickAddActiveTab === 'expense') {
+        const name = (document.getElementById('qa-exp-name')?.value || '').trim();
+        const amount = parseFloat(document.getElementById('qa-exp-amount')?.value) || 0;
+        const cat = document.getElementById('qa-exp-cat')?.value || 'needs';
+        if (!name) return;
+        expenseData[cat].push({ id: 'exp_' + Date.now().toString(), name, amount, tags: [] });
+        document.getElementById('qa-exp-name').value = '';
+        document.getElementById('qa-exp-amount').value = '';
+        renderLists();
+        calculateAndUpdateUI();
+        closeQuickAddModal();
+        if (typeof showToast === 'function') showToast(`Added expense "${name}"`, 'success');
     }
 };

@@ -852,6 +852,9 @@
             const overlay = document.getElementById('bb-cmd-overlay');
             if (overlay && !overlay.classList.contains('hidden')) closePalette();
             else openPalette();
+        } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'n') {
+            e.preventDefault();
+            if (typeof openQuickAddModal === 'function') openQuickAddModal();
         } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
             const tag = document.activeElement && document.activeElement.tagName;
             if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
@@ -898,6 +901,16 @@
             const taxm = document.getElementById('bb-tax-rate-overlay');
             if (taxm && !taxm.classList.contains('hidden')) {
                 if (typeof closeTaxRateModal === 'function') closeTaxRateModal();
+                return;
+            }
+            const qam = document.getElementById('bb-quick-add-overlay');
+            if (qam && !qam.classList.contains('hidden')) {
+                if (typeof closeQuickAddModal === 'function') closeQuickAddModal();
+                return;
+            }
+            const ahm = document.getElementById('bb-acc-history-overlay');
+            if (ahm && !ahm.classList.contains('hidden')) {
+                if (typeof closeAccountHistoryModal === 'function') closeAccountHistoryModal();
                 return;
             }
             closePalette();

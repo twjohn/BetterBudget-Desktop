@@ -1,14 +1,31 @@
+let currentNwRange = 'ALL';
+
+function setNetWorthRange(range) {
+    currentNwRange = range || 'ALL';
+    document.querySelectorAll('.nw-range-btn').forEach(btn => {
+        const active = btn.dataset.nwRange === currentNwRange;
+        btn.className = active
+            ? 'nw-range-btn text-[10px] px-1.5 py-0.5 rounded font-mono bg-brand-600 text-white transition'
+            : 'nw-range-btn text-[10px] px-1.5 py-0.5 rounded font-mono text-gray-400 hover:text-white transition';
+    });
+    if (currentChartType === 'line') updateNetWorthChart();
+}
+
 function setChartType(type) {
     currentChartType = type;
     const lineBtn = document.getElementById('btn-chart-line');
     const doughnutBtn = document.getElementById('btn-chart-doughnut');
     const spendingBtn = document.getElementById('btn-chart-spending');
+    const flowBtn = document.getElementById('btn-chart-flow');
+    const rangeBar = document.getElementById('nw-history-range-bar');
     const onCls = "text-[10px] px-2 py-0.5 rounded font-medium transition bg-brand-600 text-white";
     const offCls = "text-[10px] px-2 py-0.5 rounded font-medium transition text-gray-400 hover:text-white";
 
     if (lineBtn) lineBtn.className = type === 'line' ? onCls : offCls;
     if (doughnutBtn) doughnutBtn.className = type === 'doughnut' ? onCls : offCls;
     if (spendingBtn) spendingBtn.className = type === 'spending' ? onCls : offCls;
+    if (flowBtn) flowBtn.className = type === 'flow' ? onCls : offCls;
+    if (rangeBar) rangeBar.classList.toggle('hidden', type !== 'line');
     updateNetWorthChart();
 }
 
@@ -26,6 +43,98 @@ function updateNetWorthChart() {
 
     if (netWorthChartInstance) {
         netWorthChartInstance.destroy();
+    }
+
+    const rangeBarEl = document.getElementById('nw-history-range-bar');
+    if (rangeBarEl) rangeBarEl.classList.toggle('hidden', currentChartType !== 'line');
+
+    if (currentChartType === 'flow') {
+        const parseMoneyEl = (id) => {
+            const raw = document.getElementById(id)?.textContent || '0';
+            const n = parseFloat(raw.replace(/[^0-9.\-]/g, ''));
+            return isNaN(n) ? 0 : Math.abs(n);
+        };
+        const gross = parseMoneyEl('sum-gross') + parseMoneyEl('sum-stipend');
+        const taxes = parseMoneyEl('sum-taxes');
+        const deductions = parseMoneyEl('sum-monthly-deductions');
+        const k401 = parseMoneyEl('sum-401k');
+        const net = Math.max(0, gross - taxes - deductions - k401);
+        const ira = parseMoneyEl('sum-ira');
+        const savings = parseMoneyEl('sum-savings');
+        const expenses = parseMoneyEl('sum-expenses');
+        const surplusRaw = parseFloat((document.getElementById('sum-remaining')?.textContent || '0').replace(/[^0-9.\-]/g, '')) || 0;
+
+        let cursor = gross;
+        const rows = [];
+        rows.push({ label: 'Gross + Stipend', range: [0, gross], amount: gross, color: '#E8CE9A', kind: 'in' });
+        if (taxes > 0) { rows.push({ label: 'Taxes', range: [Math.max(0, cursor - taxes), cursor], amount: -taxes, color: '#DF7A66', kind: 'out' }); cursor = Math.max(0, cursor - taxes); }
+        if (deductions > 0) { rows.push({ label: 'Deductions', range: [Math.max(0, cursor - deductions), cursor], amount: -deductions, color: '#D8B574', kind: 'out' }); cursor = Math.max(0, cursor - deductions); }
+        if (k401 > 0) { rows.push({ label: '401(k)', range: [Math.max(0, cursor - k401), cursor], amount: -k401, color: '#82A9CE', kind: 'out' }); cursor = Math.max(0, cursor - k401); }
+        rows.push({ label: 'Net Take-Home', range: [0, net], amount: net, color: '#9CA3AF', kind: 'sub' });
+        cursor = net;
+        if (ira > 0) { rows.push({ label: 'IRA', range: [Math.max(0, cursor - ira), cursor], amount: -ira, color: '#818CF8', kind: 'out' }); cursor = Math.max(0, cursor - ira); }
+        if (savings > 0) { rows.push({ label: 'Savings', range: [Math.max(0, cursor - savings), cursor], amount: -savings, color: '#5EEAD4', kind: 'out' }); cursor = Math.max(0, cursor - savings); }
+        if (expenses > 0) { rows.push({ label: 'Expenses', range: [Math.max(0, cursor - expenses), cursor], amount: -expenses, color: '#F59E0B', kind: 'out' }); cursor = Math.max(0, cursor - expenses); }
+        rows.push({
+            label: surplusRaw >= 0 ? 'Monthly Surplus' : 'Monthly Deficit',
+            range: surplusRaw >= 0 ? [0, surplusRaw] : [surplusRaw, 0],
+            amount: surplusRaw,
+            color: surplusRaw >= 0 ? '#6BBF9B' : '#EF4444',
+            kind: 'end'
+        });
+
+        netWorthChartInstance = new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels: rows.map(r => r.label),
+                datasets: [{
+                    label: 'Monthly Cash Flow',
+                    data: rows.map(r => r.range),
+                    backgroundColor: rows.map(r => r.color),
+                    borderRadius: 4,
+                    borderSkipped: false,
+                    barPercentage: 0.72
+                }]
+            },
+            options: {
+                indexAxis: 'y',
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', axis: 'y', intersect: false },
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        mode: 'index',
+                        intersect: false,
+                        backgroundColor: tooltipBg,
+                        titleColor: tooltipText,
+                        bodyColor: tooltipText,
+                        borderColor: tooltipBorder,
+                        borderWidth: 1,
+                        callbacks: {
+                            label: (c) => {
+                                const row = rows[c.dataIndex];
+                                if (!row) return '';
+                                const sign = row.amount < 0 ? '-' : '';
+                                const pct = gross > 0 ? ` (${((Math.abs(row.amount) / gross) * 100).toFixed(1)}% of gross)` : '';
+                                return ` ${sign}$${Math.abs(row.amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${pct}`;
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    x: {
+                        grid: { color: gridColor },
+                        ticks: { color: tickColor, font: { family: 'JetBrains Mono, monospace', size: 10 }, callback: (v) => '$' + Number(v).toLocaleString() }
+                    },
+                    y: {
+                        grid: { display: false },
+                        ticks: { color: tickColor, font: { size: 10 } }
+                    }
+                }
+            }
+        });
+        return;
     }
 
     if (currentChartType === 'spending') {
@@ -126,6 +235,40 @@ function updateNetWorthChart() {
                     assets: curAssets,
                     debt: curDebt
                 });
+            }
+        }
+
+        // Apply selected time-range filter (1M, 3M, 6M, YTD, 1Y, ALL)
+        if (timeline.length > 0 && currentNwRange && currentNwRange !== 'ALL') {
+            const lastDateStr = timeline[timeline.length - 1].date;
+            const lastDt = new Date(lastDateStr + 'T00:00:00');
+            if (!isNaN(lastDt.getTime())) {
+                let cutoff = new Date(lastDt);
+                if (currentNwRange === '1M') cutoff.setMonth(cutoff.getMonth() - 1);
+                else if (currentNwRange === '3M') cutoff.setMonth(cutoff.getMonth() - 3);
+                else if (currentNwRange === '6M') cutoff.setMonth(cutoff.getMonth() - 6);
+                else if (currentNwRange === '1Y') cutoff.setFullYear(cutoff.getFullYear() - 1);
+                else if (currentNwRange === 'YTD') cutoff = new Date(lastDt.getFullYear(), 0, 1);
+                const cutoffIso = cutoff.toISOString().slice(0, 10);
+                const ranged = timeline.filter(t => t.date >= cutoffIso);
+                if (ranged.length >= 2) timeline = ranged;
+            }
+        }
+
+        // Update period delta badge
+        const deltaEl = document.getElementById('nw-range-delta');
+        if (deltaEl) {
+            if (timeline.length >= 2) {
+                const startV = Number(timeline[0].netWorth) || 0;
+                const endV = Number(timeline[timeline.length - 1].netWorth) || 0;
+                const diff = endV - startV;
+                const pct = Math.abs(startV) > 0.01 ? ((diff / Math.abs(startV)) * 100) : 0;
+                const sign = diff >= 0 ? '+' : '-';
+                const rangeTag = currentNwRange === 'ALL' ? 'all time' : currentNwRange;
+                deltaEl.textContent = `${sign}$${Math.abs(diff).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${sign}${Math.abs(pct).toFixed(1)}%) · ${rangeTag}`;
+                deltaEl.className = `text-[11px] font-mono font-semibold ${diff >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
+            } else {
+                deltaEl.textContent = '';
             }
         }
 

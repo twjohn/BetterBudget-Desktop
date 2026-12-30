@@ -354,6 +354,8 @@ pub struct CreditCardItem {
     #[serde(default, deserialize_with = "de_decimal_or_zero")]
     pub balance: Decimal,
     #[serde(default, deserialize_with = "de_decimal_or_zero")]
+    pub credit_limit: Decimal,
+    #[serde(default, deserialize_with = "de_decimal_or_zero")]
     pub apr: Decimal,
     #[serde(default, deserialize_with = "de_decimal_or_zero")]
     pub min_payment: Decimal,

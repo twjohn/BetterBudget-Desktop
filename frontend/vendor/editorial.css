@@ -1116,3 +1116,44 @@ html[data-privacy="1"] canvas {
     }
 }
 
+/* ==========================================================================
+   V0.9.0 VISUAL POLISH: SECTION ACCENTS, DRAG-DROP HIGHLIGHT & LIGHT THEMES
+   ========================================================================== */
+
+/* Subtle 2px Left Accent Bars on Primary Ledger Sections */
+#section-income-contrib { border-left: 2px solid rgba(107, 191, 155, 0.55) !important; }
+#section-expenses       { border-left: 2px solid rgba(216, 181, 116, 0.55) !important; }
+#section-purchases      { border-left: 2px solid rgba(94, 234, 212, 0.50) !important; }
+#section-accounts       { border-left: 2px solid rgba(180, 156, 217, 0.55) !important; }
+#section-creditcards    { border-left: 2px solid rgba(223, 122, 102, 0.55) !important; }
+#section-assets         { border-left: 2px solid rgba(216, 181, 116, 0.65) !important; }
+
+/* Drag-and-Drop Column Drop Target Highlight */
+.bb-drag-over {
+    outline: 1.5px dashed rgb(var(--c-brand-400)) !important;
+    outline-offset: 3px;
+    background-color: rgba(var(--c-brand-500), 0.06) !important;
+}
+
+/* Refined Light-Theme Contrast & Elevation (Archival Paper, Matcha, Swiss Studio) */
+:root:not(.dark) .tab-section {
+    box-shadow: 0 1px 3px rgba(24, 22, 18, 0.05), inset 0 1px 0 var(--bb-rim) !important;
+}
+
+:root:not(.dark) .bb-acc-tag-select {
+    background-color: rgb(var(--color-gray-800)) !important;
+    color: rgb(var(--color-gray-200)) !important;
+}
+
+:root:not(.dark) .bg-gray-900\/40,
+:root:not(.dark) .bg-gray-900\/50 {
+    border-color: var(--bb-hairline-strong) !important;
+}
+
+:root:not(.dark) select,
+:root:not(.dark) input[type="text"],
+:root:not(.dark) input[type="number"],
+:root:not(.dark) input[type="date"] {
+    color: rgb(var(--color-gray-100));
+}
+
