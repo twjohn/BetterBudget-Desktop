@@ -3335,7 +3335,7 @@
         const map = {
             expenses: { tab: 'expenses', label: 'Expenses', content: 'content-expenses', icon: 'icon-expenses', card: 'section-expenses' },
             accounts: { tab: 'accounts', label: 'Accounts', content: 'content-accounts', icon: 'icon-accounts', card: 'section-accounts' },
-            creditcards: { tab: 'creditcards', label: 'Credit Cards', content: 'content-creditcards', icon: 'icon-creditcards', card: 'section-creditcards' },
+            creditcards: { tab: 'creditcards', label: 'Credit Cards & Loans', content: 'content-creditcards', icon: 'icon-creditcards', card: 'section-creditcards' },
             assets: { tab: 'assets', label: 'Physical Assets', content: 'content-assets', icon: 'icon-assets', card: 'section-assets' }
         };
         const info = map[sectionKey];
@@ -3514,6 +3514,5 @@
         wireRowPhotoDrop('physical-assets-list', 'data-asset-id', 'uploadAssetImages');
         wrapAutoFocus('addItem', (cat) => `#${cat}-list`);
         wrapAutoFocus('addPurchase', '#purchases-list');
-        wrapAutoFocus('addCreditCard', '#credit-cards-list');
     }, 1200);
 })();

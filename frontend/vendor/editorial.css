@@ -854,7 +854,7 @@ html[data-density="compact"] #credit-cards-list {
 
 html[data-density="compact"] #purchases-list > div,
 html[data-density="compact"] #accounts-list .bb-account-col > div > div,
-html[data-density="compact"] #credit-cards-list > div,
+html[data-density="compact"] #credit-cards-list .bb-account-col > div > div,
 html[data-density="compact"] #physical-assets-list .rounded-lg.p-2\.5,
 html[data-density="compact"] #physical-assets-list .p-2\.5 {
     padding: 0.35rem 0.55rem !important;

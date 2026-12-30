@@ -806,63 +806,179 @@ function deletePurchase(id) {
     }
 }
 
-// --- CREDIT CARDS DOM MANIPULATION ---
+// --- CREDIT CARDS & LOANS DOM MANIPULATION ---
+const CREDIT_TAG_COLUMNS = [
+    { key: 'credit_card', label: 'Credit Card', tagValue: 'Credit Card', headerColor: 'text-rose-400', badgeClass: 'text-rose-300 bg-rose-400/10 border-rose-400/25', addClass: 'text-rose-400 hover:text-rose-300 bg-rose-400/10 hover:bg-rose-400/20' },
+    { key: 'store_card', label: 'Store Card', tagValue: 'Store Card', headerColor: 'text-amber-400', badgeClass: 'text-amber-300 bg-amber-400/10 border-amber-400/25', addClass: 'text-amber-400 hover:text-amber-300 bg-amber-400/10 hover:bg-amber-400/20' },
+    { key: 'loans', label: 'Loans', tagValue: 'Loans', headerColor: 'text-purple-400', badgeClass: 'text-purple-300 bg-purple-400/10 border-purple-400/25', addClass: 'text-purple-400 hover:text-purple-300 bg-purple-400/10 hover:bg-purple-400/20' }
+];
+
+function normalizeCreditTagKey(rawTag) {
+    const t = String(rawTag || '').trim().toLowerCase();
+    if (t === 'credit card' || t === 'credit_card' || t === 'credit cards') return 'credit_card';
+    if (t === 'store card' || t === 'store_card' || t === 'store cards') return 'store_card';
+    if (t === 'loan' || t === 'loans') return 'loans';
+    return 'untagged';
+}
+
+function updateCreditColumnSubtotals() {
+    const totals = { credit_card: 0, store_card: 0, loans: 0, untagged: 0 };
+    creditCardsData.forEach(cc => {
+        const key = normalizeCreditTagKey(cc.tag);
+        totals[key] += Number(cc.balance || 0);
+    });
+    Object.keys(totals).forEach(key => {
+        const el = document.getElementById(`cc-col-total-${key}`);
+        if (el) {
+            el.textContent = `($${totals[key].toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`;
+        }
+    });
+}
+
 function renderCreditCards() {
     const container = document.getElementById('credit-cards-list');
     if(!container) return;
+    const savedScroll = captureScrollState();
     container.innerHTML = '';
 
-    const filtered = creditCardsData.filter(c => !ccSearchQuery || String(c.name || '').toLowerCase().includes(ccSearchQuery));
+    const filtered = creditCardsData.filter(c => {
+        if (!ccSearchQuery) return true;
+        const nameMatch = String(c.name || '').toLowerCase().includes(ccSearchQuery);
+        const tagMatch = String(c.tag || '').toLowerCase().includes(ccSearchQuery);
+        return nameMatch || tagMatch;
+    });
 
+    const grouped = { credit_card: [], store_card: [], loans: [], untagged: [] };
     filtered.forEach(cc => {
-        const row = document.createElement('div');
-        row.className = 'bg-gray-900/40 p-2.5 rounded-lg border border-gray-700/50 flex flex-col space-y-2 group';
-        row.innerHTML = `
-            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between w-full gap-2">
-                <!-- Delete Button & Full Width Card/Line Name -->
-                <div class="flex items-center space-x-1.5 flex-1 min-w-0 w-full">
-                    <button onclick="deleteCreditCard('${cc.id}')" class="delete-action-btn text-gray-600 hover:text-rose-400 opacity-75 lg:opacity-0 group-hover:opacity-100 transition px-1 flex-shrink-0" title="Delete">
-                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
-                    </button>
-                    <input type="text" value="${escapeHtml(cc.name)}"
-                        oninput="updateCreditCardName('${cc.id}', this.value)"
-                        class="bg-transparent font-medium text-white border-b border-transparent hover:border-gray-600 focus:border-brand-500 focus:border-brand-500 outline-none text-sm w-full placeholder-gray-600 truncate" placeholder="Card / Line Name">
-                </div>
+        const key = normalizeCreditTagKey(cc.tag);
+        grouped[key].push(cc);
+    });
 
-                <!-- Balance, APR %, and Min Payment Inputs -->
-                <div class="flex flex-wrap items-center justify-start gap-2 pl-6 sm:pl-0 flex-shrink-0 w-full sm:w-auto">
-                    <div class="relative w-28">
-                        <span class="absolute left-1.5 top-1 text-gray-500 text-xs">$</span>
-                        <input type="number" value="${cc.balance}"
-                            oninput="updateCreditCardBalance('${cc.id}', this.value)"
-                            class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-4 pr-1 text-xs text-rose-400 font-mono focus:border-brand-500 outline-none" placeholder="0.00" title="Current Balance">
-                    </div>
-                    <div class="relative w-20">
-                        <input type="number" step="0.01" value="${cc.apr || ''}"
-                            oninput="updateCreditCardField('${cc.id}', 'apr', this.value)"
-                            class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-1.5 pr-5 text-xs text-gray-300 font-mono focus:border-brand-500 outline-none" placeholder="APR" title="APR %">
-                        <span class="absolute right-1.5 top-1 text-gray-500 text-[10px]">%</span>
-                    </div>
-                    <div class="relative w-24">
-                        <span class="absolute left-1.5 top-1 text-gray-500 text-[10px]">Min $</span>
-                        <input type="number" value="${cc.minPayment || ''}"
-                            oninput="updateCreditCardField('${cc.id}', 'minPayment', this.value)"
-                            class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-10 pr-1 text-xs text-gray-300 font-mono focus:border-brand-500 outline-none" placeholder="auto" title="Minimum Monthly Payment">
-                    </div>
+    const columnsToRender = [...CREDIT_TAG_COLUMNS];
+    if (grouped.untagged.length > 0) {
+        columnsToRender.push({
+            key: 'untagged',
+            label: 'Untagged',
+            tagValue: '',
+            headerColor: 'text-gray-400',
+            badgeClass: 'text-gray-300 bg-gray-700/40 border-gray-600/40',
+            addClass: ''
+        });
+    }
+
+    const fmtBal = (n) => `$${Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+    columnsToRender.forEach(col => {
+        const items = grouped[col.key] || [];
+        const colTotal = items.reduce((sum, cc) => sum + (Number(cc.balance) || 0), 0);
+
+        const colEl = document.createElement('div');
+        colEl.className = 'bb-account-col flex flex-col gap-2 min-w-0';
+        colEl.dataset.creditCol = col.key;
+
+        const addBtnHtml = col.tagValue
+            ? `<button type="button" onclick="addCreditCard('${col.tagValue}')" class="${col.addClass} px-2 py-0.5 rounded text-[11px] font-semibold transition whitespace-nowrap flex-shrink-0">+ Add</button>`
+            : `<span class="text-[10px] text-gray-500 italic">Assign a tag</span>`;
+
+        colEl.innerHTML = `
+            <div class="flex items-center justify-between gap-2 pb-1.5 border-b border-gray-700/60">
+                <div class="flex items-center gap-1.5 min-w-0">
+                    <span class="text-[11px] font-bold uppercase tracking-wider ${col.headerColor}">${col.label}</span>
+                    <span id="cc-col-total-${col.key}" class="text-[11px] font-mono font-semibold text-gray-400">(${fmtBal(colTotal)})</span>
                 </div>
+                ${addBtnHtml}
             </div>
         `;
-        container.appendChild(row);
+
+        const listWrap = document.createElement('div');
+        listWrap.className = 'flex flex-col gap-2';
+
+        if (items.length === 0) {
+            listWrap.innerHTML = `<div class="text-[11px] text-gray-500 italic text-center py-4 rounded-lg border border-dashed border-gray-700/50">No ${col.label.toLowerCase()}</div>`;
+        } else {
+            items.forEach(cc => {
+                const curKey = normalizeCreditTagKey(cc.tag);
+                const tagSelectHtml = `
+                    <select onchange="updateCreditCardTag('${cc.id}', this.value)"
+                        class="bb-acc-tag-select text-[10px] font-semibold uppercase tracking-wide rounded px-1.5 py-0.5 border cursor-pointer outline-none ${col.badgeClass}"
+                        title="Card / loan category tag">
+                        ${curKey === 'untagged' ? '<option value="" selected>Untagged</option>' : ''}
+                        <option value="Credit Card" ${curKey === 'credit_card' ? 'selected' : ''}>Credit Card</option>
+                        <option value="Store Card" ${curKey === 'store_card' ? 'selected' : ''}>Store Card</option>
+                        <option value="Loans" ${curKey === 'loans' ? 'selected' : ''}>Loans</option>
+                    </select>
+                `;
+
+                const row = document.createElement('div');
+                row.className = 'bg-gray-900/40 p-2.5 rounded-lg border border-gray-700/50 flex flex-col space-y-2 group min-w-0';
+                row.innerHTML = `
+                    <div class="flex items-center justify-between gap-2 w-full min-w-0">
+                        <div class="flex items-center space-x-1.5 flex-1 min-w-0">
+                            <button onclick="deleteCreditCard('${cc.id}')" class="delete-action-btn text-gray-600 hover:text-rose-400 opacity-75 lg:opacity-0 group-hover:opacity-100 transition px-0.5 flex-shrink-0" title="Delete">
+                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                            </button>
+                            <input type="text" id="cc-name-${cc.id}" value="${escapeHtml(cc.name)}"
+                                oninput="updateCreditCardName('${cc.id}', this.value)"
+                                class="bg-transparent font-medium text-white border-b border-transparent hover:border-gray-600 focus:border-brand-500 outline-none text-sm w-full min-w-0 placeholder-gray-600 truncate" placeholder="Card / Loan Name">
+                        </div>
+                        ${tagSelectHtml}
+                    </div>
+
+                    <div class="grid grid-cols-3 gap-1.5 w-full border-t border-gray-800/60 pt-2">
+                        <div class="relative min-w-0">
+                            <span class="absolute left-1.5 top-1 text-gray-500 text-[11px]">$</span>
+                            <input type="number" value="${cc.balance}"
+                                oninput="updateCreditCardBalance('${cc.id}', this.value)"
+                                class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-4 pr-1 text-xs text-rose-400 font-mono focus:border-brand-500 outline-none" placeholder="0.00" title="Current Balance">
+                        </div>
+                        <div class="relative min-w-0">
+                            <input type="number" step="0.01" value="${cc.apr || ''}"
+                                oninput="updateCreditCardField('${cc.id}', 'apr', this.value)"
+                                class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-1.5 pr-4 text-xs text-gray-300 font-mono focus:border-brand-500 outline-none" placeholder="APR" title="APR %">
+                            <span class="absolute right-1.5 top-1 text-gray-500 text-[10px]">%</span>
+                        </div>
+                        <div class="relative min-w-0">
+                            <span class="absolute left-1.5 top-1 text-gray-500 text-[10px]">Min</span>
+                            <input type="number" value="${cc.minPayment || ''}"
+                                oninput="updateCreditCardField('${cc.id}', 'minPayment', this.value)"
+                                class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-8 pr-1 text-xs text-gray-300 font-mono focus:border-brand-500 outline-none" placeholder="auto" title="Minimum Monthly Payment">
+                        </div>
+                    </div>
+                `;
+                listWrap.appendChild(row);
+            });
+        }
+
+        colEl.appendChild(listWrap);
+        container.appendChild(colEl);
     });
+
     toggleBackgroundLocks(isBackgroundProcessActive);
+    restoreScrollState(savedScroll);
 }
 
-function addCreditCard() {
+function addCreditCard(defaultTag) {
     window.openSection('content-creditcards', 'icon-creditcards');
     clearSearch('cc');
-    creditCardsData.unshift({ id: 'cc_' + Date.now().toString(), name: 'Credit Card', balance: 0 });
+    const tag = (typeof defaultTag === 'string' && defaultTag.trim()) ? defaultTag.trim() : 'Credit Card';
+    const defaultName = tag === 'Loans' ? 'Loan' : tag;
+    const newId = 'cc_' + Date.now().toString();
+    creditCardsData.unshift({ id: newId, name: defaultName, tag, balance: 0 });
     renderCreditCards();
     calculateAndUpdateUI();
+    requestAnimationFrame(() => {
+        const nameEl = document.getElementById(`cc-name-${newId}`);
+        if (nameEl) { nameEl.focus(); nameEl.select(); }
+    });
+}
+
+function updateCreditCardTag(id, tag) {
+    const cc = creditCardsData.find(c => c.id === id);
+    if (cc) {
+        cc.tag = tag;
+        renderCreditCards();
+        if (typeof scheduleBackgroundSync === 'function') scheduleBackgroundSync();
+    }
 }
 
 function updateCreditCardName(id, val) {
@@ -878,6 +994,7 @@ function updateCreditCardBalance(id, val) {
     if (cc) {
         cc.balance = parseFloat(val) || 0;
         calculateAndUpdateUI();
+        updateCreditColumnSubtotals();
         if (typeof renderDebtPayoffPlanner === 'function') renderDebtPayoffPlanner();
     }
 }

@@ -322,6 +322,8 @@ pub struct CreditCardItem {
     pub id: String,
     #[serde(default, deserialize_with = "de_string_or_empty")]
     pub name: String,
+    #[serde(default, deserialize_with = "de_string_or_empty")]
+    pub tag: String,
     #[serde(default, deserialize_with = "de_decimal_or_zero")]
     pub balance: Decimal,
     #[serde(default, deserialize_with = "de_decimal_or_zero")]

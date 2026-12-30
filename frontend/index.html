@@ -446,11 +446,11 @@
                 <span class="item-text-collapsed group-hover:text-white transition">Accounts</span>
                 <span class="item-text-expanded">Accounts</span>
             </div>
-            <!-- Credit Cards -->
-            <div onclick="switchTab('creditcards', 'Credit Cards')" data-tab="creditcards" class="nav-item text-gray-400 hover:bg-gray-800 group">
+            <!-- Credit Cards & Loans -->
+            <div onclick="switchTab('creditcards', 'Credit Cards & Loans')" data-tab="creditcards" class="nav-item text-gray-400 hover:bg-gray-800 group">
                 <svg class="w-5 h-5 item-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"></path></svg>
-                <span class="item-text-collapsed group-hover:text-white transition">Credit</span>
-                <span class="item-text-expanded">Credit Cards</span>
+                <span class="item-text-collapsed group-hover:text-white transition">Credit & Loans</span>
+                <span class="item-text-expanded">Credit Cards & Loans</span>
             </div>
             <!-- Physical Assets -->
             <div onclick="switchTab('assets', 'Physical Assets')" data-tab="assets" class="nav-item text-gray-400 hover:bg-gray-800 group">
@@ -495,8 +495,8 @@
                             <span class="text-[9px] uppercase tracking-wider text-purple-400 font-semibold">Accounts</span>
                             <span id="banner-accounts" class="text-xs font-mono font-bold text-white mt-0.5">$0.00</span>
                         </button>
-                        <button type="button" onclick="jumpToSnapshotSection('creditcards')" class="px-3 py-2 flex flex-col items-center w-full min-w-[130px] xl:min-w-0 hover:bg-gray-800/70 transition cursor-pointer" title="Jump to Credit Lines">
-                            <span class="text-[9px] uppercase tracking-wider text-rose-400 font-semibold">Credit Lines</span>
+                        <button type="button" onclick="jumpToSnapshotSection('creditcards')" class="px-3 py-2 flex flex-col items-center w-full min-w-[130px] xl:min-w-0 hover:bg-gray-800/70 transition cursor-pointer" title="Jump to Credit Cards & Loans">
+                            <span class="text-[9px] uppercase tracking-wider text-rose-400 font-semibold">Credit Cards & Loans</span>
                             <span id="banner-credit" class="text-xs font-mono font-bold text-white mt-0.5">$0.00</span>
                         </button>
                         <button type="button" onclick="jumpToSnapshotSection('assets')" class="px-3 py-2 flex flex-col items-center w-full min-w-[130px] xl:min-w-0 hover:bg-gray-800/70 transition cursor-pointer" title="Jump to Physical Assets">
@@ -982,7 +982,7 @@
                                                 <span class="text-rose-400 mr-2 flex-shrink-0">
                                                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"></path></svg>
                                                 </span>
-                                                <span class="truncate">Credit Lines</span>
+                                                <span class="truncate">Credit Cards & Loans</span>
                                             </h2>
                                             <span id="card-total-creditcards" class="text-xs font-mono font-bold text-rose-400 bg-rose-400/10 px-2 py-0.5 rounded border border-rose-400/20 w-fit inline-block">$0.00</span>
                                         </div>
@@ -993,14 +993,14 @@
                                             <span class="absolute left-3 top-2 text-gray-500">
                                                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
                                             </span>
-                                            <input type="text" id="cc-search" oninput="handleCcSearch(this.value)" placeholder="Search lines..." class="w-full bg-gray-900 border border-gray-700 rounded-lg py-1.5 pl-9 pr-3 text-xs text-gray-300 outline-none focus:border-brand-500 transition shadow-inner placeholder-gray-500 truncate">
+                                            <input type="text" id="cc-search" oninput="handleCcSearch(this.value)" placeholder="Search cards & loans..." class="w-full bg-gray-900 border border-gray-700 rounded-lg py-1.5 pl-9 pr-3 text-xs text-gray-300 outline-none focus:border-brand-500 transition shadow-inner placeholder-gray-500 truncate">
                                         </div>
-                                        <button onclick="addCreditCard()" class="w-24 text-center text-rose-400 hover:text-rose-300 bg-rose-400/10 hover:bg-rose-400/20 px-2.5 py-1.5 rounded text-xs font-semibold transition whitespace-nowrap flex-shrink-0">+ Line</button>
+                                        <button onclick="addCreditCard()" class="px-2.5 py-1.5 text-center text-rose-400 hover:text-rose-300 bg-rose-400/10 hover:bg-rose-400/20 rounded text-xs font-semibold transition whitespace-nowrap flex-shrink-0">+ Card / Loan</button>
                                     </div>
                                 </div>
                                 <!-- Collapsible Content -->
                                 <div id="content-creditcards" class="space-y-4 transition-all duration-300">
-                                    <div id="credit-cards-list" class="space-y-2"></div>
+                                    <div id="credit-cards-list" class="bb-accounts-cols grid gap-4"></div>
 
                                     <!-- Debt Payoff Planner (Avalanche vs. Snowball) -->
                                     <div id="bb-debt-planner" class="pt-3 border-t border-gray-700/60 space-y-2.5">
@@ -1097,7 +1097,7 @@
                                 <div id="bb-update-status-box" class="mb-5 flex flex-wrap items-center justify-between gap-3 text-[11px] bg-gray-900/70 border border-gray-700/70 rounded-lg px-3.5 py-2.5">
                                     <div class="flex flex-wrap items-center gap-2.5 min-w-0">
                                         <span id="bb-update-status-dot" class="w-2 h-2 rounded-full bg-gray-500 shrink-0"></span>
-                                        <span id="bb-app-version-label" class="text-[11px] font-mono font-bold text-brand-300 bg-brand-500/10 border border-brand-500/25 px-1.5 py-0.5 rounded shrink-0">v0.7.6</span>
+                                        <span id="bb-app-version-label" class="text-[11px] font-mono font-bold text-brand-300 bg-brand-500/10 border border-brand-500/25 px-1.5 py-0.5 rounded shrink-0">v0.7.7</span>
                                         <span id="bb-update-status-text" class="font-mono text-gray-300 truncate">Checking update status...</span>
                                         <span id="bb-update-checked-at" class="text-[10px] font-mono text-gray-500 shrink-0"></span>
                                     </div>
@@ -1245,7 +1245,7 @@
                                                         <option value="expenses">Itemized Expenses</option>
                                                         <option value="purchases">Purchase Tracker</option>
                                                         <option value="accounts">Account Balances</option>
-                                                        <option value="creditcards">Credit Lines</option>
+                                                        <option value="creditcards">Credit Cards & Loans</option>
                                                         <option value="assets">Physical Assets</option>
                                                     </select>
                                                 </div>
@@ -1759,7 +1759,7 @@
                                             <div id="sum-accounts-subtotal" class="text-xs font-mono font-semibold text-gray-200 mt-0.5 whitespace-nowrap">$0.00</div>
                                         </div>
                                         <div class="bg-gray-800/60 px-2.5 py-1.5 rounded border border-gray-700/50 min-w-0">
-                                            <div class="text-[9px] uppercase tracking-wider text-gray-400">Credit Lines</div>
+                                            <div class="text-[9px] uppercase tracking-wider text-gray-400">Credit & Loans</div>
                                             <div id="sum-creditcards-subtotal" class="text-xs font-mono font-semibold text-rose-400 mt-0.5 whitespace-nowrap">$0.00</div>
                                         </div>
                                         <div class="bg-gray-800/60 px-2.5 py-1.5 rounded border border-gray-700/50 min-w-0">
