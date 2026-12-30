@@ -1079,3 +1079,8 @@ html[data-privacy="1"] canvas {
     line-height: 1.2 !important;
 }
 
+/* Monthly Deductions responsive grid inside Income & Contributions */
+.bb-deductions-grid {
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)) !important;
+}
+

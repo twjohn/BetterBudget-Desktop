@@ -9,6 +9,7 @@ let physicalAssetsData = [];
 let purchasesData = [];
 let savingsGoalsData = [];
 let iraLumpSumsData = [];
+let monthlyDeductionsData = [];
 let syncTimeout = null;
 let isInitializing = true;
 let safeToSync = false;

@@ -221,6 +221,7 @@ async function initializeApplication() {
 
             const iraConfig = d.deductions?.ira || {};
             iraLumpSumsData = iraConfig.lumpsums || [];
+            monthlyDeductionsData = Array.isArray(d.deductions?.monthlyDeductions) ? d.deductions.monthlyDeductions : [];
 
             if (d.retirementSettings) {
                 const rs = d.retirementSettings;
@@ -313,6 +314,7 @@ async function initializeApplication() {
 
     toggleIraTypeView();
     renderIraLumpSums();
+    renderMonthlyDeductions();
 
     isInitializing = false;
     calculateAndUpdateUI();
@@ -322,6 +324,102 @@ async function initializeApplication() {
 
     checkUploadStatus();
     startGlobalMonitor();
+}
+
+// --- MONTHLY PAYROLL DEDUCTIONS DOM MANIPULATION ---
+function renderMonthlyDeductions() {
+    const container = document.getElementById('monthly-deductions-list');
+    if (!container) return;
+    const savedScroll = captureScrollState();
+    container.innerHTML = '';
+
+    const total = monthlyDeductionsData.reduce((s, d) => s + (Math.max(0, parseFloat(d.amount) || 0)), 0);
+    const badge = document.getElementById('monthly-deductions-total-badge');
+    if (badge) {
+        badge.textContent = `-$${total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/mo`;
+    }
+
+    if (monthlyDeductionsData.length === 0) {
+        container.innerHTML = `<div class="text-[11px] text-gray-500 italic py-2 px-3 rounded border border-dashed border-gray-700/50 col-span-full">No monthly deductions yet — click <span class="text-gray-300 not-italic font-semibold">+ Deduction</span> to add health insurance, dental, vision, HSA, etc.</div>`;
+        restoreScrollState(savedScroll);
+        return;
+    }
+
+    monthlyDeductionsData.forEach(item => {
+        const isPretax = (item.taxTreatment || 'pretax') === 'pretax';
+        const row = document.createElement('div');
+        row.className = 'flex items-center gap-1.5 bg-gray-900/50 px-2 py-1.5 rounded-lg border border-gray-700/50 group min-w-0';
+        row.innerHTML = `
+            <button type="button" onclick="deleteMonthlyDeduction('${item.id}')" class="delete-action-btn text-gray-600 hover:text-red-400 opacity-75 lg:opacity-0 group-hover:opacity-100 transition px-0.5 flex-shrink-0" title="Remove deduction">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+            </button>
+            <input type="text" id="ded-name-${item.id}" value="${escapeHtml(item.name || '')}"
+                oninput="updateMonthlyDeduction('${item.id}', 'name', this.value)"
+                class="flex-1 min-w-0 bg-transparent text-xs text-white border-b border-transparent hover:border-gray-600 focus:border-brand-500 outline-none truncate" placeholder="e.g. Health Insurance">
+            <div class="relative w-20 flex-shrink-0">
+                <span class="absolute left-1.5 top-1 text-gray-500 text-[11px]">$</span>
+                <input type="number" step="0.01" min="0" value="${item.amount ?? 0}"
+                    oninput="updateMonthlyDeduction('${item.id}', 'amount', this.value)"
+                    class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-4 pr-1 text-xs font-mono text-amber-300 focus:border-brand-500 outline-none" placeholder="0.00" title="Monthly deduction amount">
+            </div>
+            <select onchange="updateMonthlyDeduction('${item.id}', 'taxTreatment', this.value)"
+                class="bg-gray-800 border border-gray-700 rounded py-1 px-1 text-[10px] font-semibold text-gray-300 outline-none cursor-pointer flex-shrink-0"
+                title="Pre-Tax reduces taxable income; Post-Tax is deducted after taxes">
+                <option value="pretax" ${isPretax ? 'selected' : ''}>Pre-Tax</option>
+                <option value="posttax" ${!isPretax ? 'selected' : ''}>Post-Tax</option>
+            </select>
+        `;
+        container.appendChild(row);
+    });
+
+    toggleBackgroundLocks(isBackgroundProcessActive);
+    restoreScrollState(savedScroll);
+}
+
+function addMonthlyDeduction() {
+    window.openSection('content-income-contrib', 'icon-income-contrib');
+    const newId = 'ded_' + Date.now().toString();
+    monthlyDeductionsData.push({ id: newId, name: '', amount: 0, taxTreatment: 'pretax' });
+    renderMonthlyDeductions();
+    calculateAndUpdateUI();
+    requestAnimationFrame(() => {
+        const el = document.getElementById(`ded-name-${newId}`);
+        if (el) { el.focus(); el.select(); }
+    });
+}
+
+function updateMonthlyDeduction(id, field, val) {
+    const item = monthlyDeductionsData.find(d => d.id === id);
+    if (!item) return;
+    if (field === 'amount') {
+        item.amount = Math.max(0, parseFloat(val) || 0);
+        const total = monthlyDeductionsData.reduce((s, d) => s + (Math.max(0, parseFloat(d.amount) || 0)), 0);
+        const badge = document.getElementById('monthly-deductions-total-badge');
+        if (badge) badge.textContent = `-$${total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/mo`;
+        calculateAndUpdateUI();
+    } else if (field === 'taxTreatment') {
+        item.taxTreatment = val;
+        calculateAndUpdateUI();
+    } else {
+        item[field] = val;
+        if (typeof scheduleBackgroundSync === 'function') scheduleBackgroundSync();
+    }
+}
+
+function deleteMonthlyDeduction(id) {
+    if (isBackgroundProcessActive) { alert("Action disabled while background processes are running."); return; }
+    const idx = monthlyDeductionsData.findIndex(d => d.id === id);
+    if (idx === -1) return;
+    const removed = monthlyDeductionsData.splice(idx, 1)[0];
+    renderMonthlyDeductions();
+    calculateAndUpdateUI();
+    if (typeof showUndoToast === 'function') {
+        showUndoToast(`Removed deduction "${removed.name || 'Deduction'}"`, () => {
+            monthlyDeductionsData.splice(Math.min(idx, monthlyDeductionsData.length), 0, removed);
+            renderMonthlyDeductions();
+            calculateAndUpdateUI();
+        });
+    }
 }
 
 // --- IRA LUMP SUM DOM MANIPULATION ---
@@ -2729,14 +2827,25 @@ function calculateAndUpdateUI() {
     const taxCategory401k = getStr('401k-tax-type');
     const taxCategoryIra = getStr('ira-tax-type');
 
+    let pretaxMonthlyDeductions = 0;
+    let totalMonthlyDeductions = 0;
+    (monthlyDeductionsData || []).forEach(d => {
+        const amt = Math.max(0, parseFloat(d.amount) || 0);
+        totalMonthlyDeductions += amt;
+        if ((d.taxTreatment || 'pretax') === 'pretax') {
+            pretaxMonthlyDeductions += amt;
+        }
+    });
+
     let taxableIncome = grossMonthly;
     if (taxCategory401k === "traditional") taxableIncome -= deduction401k;
     if (taxCategoryIra === "traditional") taxableIncome -= (annualIra / 12);
+    taxableIncome -= pretaxMonthlyDeductions;
     taxableIncome = Math.max(0, taxableIncome);
 
     const taxes = taxableIncome * (taxRate / 100);
 
-    const baselineNetIncome = Math.max(0, totalGrossMonthly - deduction401k - taxes);
+    const baselineNetIncome = Math.max(0, totalGrossMonthly - deduction401k - totalMonthlyDeductions - taxes);
     let valSavings = getVal('savings-value');
     let savingsDeduction = 0;
     let maxSavingsDollar = Math.max(0, baselineNetIncome - iraDeduction);
@@ -2834,6 +2943,14 @@ function calculateAndUpdateUI() {
     document.getElementById('sum-stipend').textContent = `+${fmt(stipend)}`;
     document.getElementById('sum-taxes').textContent = `-${fmt(taxes)}`;
     document.getElementById('sum-401k').textContent = `-${fmt(deduction401k)}`;
+    const dedRowEl = document.getElementById('monthly-deductions-cashflow-row');
+    if (dedRowEl) dedRowEl.classList.toggle('hidden', totalMonthlyDeductions <= 0);
+    const sumDedEl = document.getElementById('sum-monthly-deductions');
+    if (sumDedEl) sumDedEl.textContent = `-${fmt(totalMonthlyDeductions)}`;
+    const yearDedEl = document.getElementById('year-monthly-deductions');
+    if (yearDedEl) yearDedEl.textContent = `-${fmt(totalMonthlyDeductions * 12)}/yr`;
+    const dedBadgeEl = document.getElementById('monthly-deductions-total-badge');
+    if (dedBadgeEl) dedBadgeEl.textContent = `-${fmt(totalMonthlyDeductions)}/mo`;
     document.getElementById('sum-net').textContent = fmt(baselineNetIncome);
     document.getElementById('sum-ira').textContent = `-${fmt(iraDeduction)}`;
     document.getElementById('sum-savings').textContent = `-${fmt(savingsDeduction)}`;

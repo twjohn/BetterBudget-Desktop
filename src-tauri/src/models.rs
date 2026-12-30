@@ -208,6 +208,27 @@ impl Default for RetirementData {
     }
 }
 
+fn default_ded_id() -> String {
+    new_id("ded")
+}
+
+fn default_pretax() -> String {
+    "pretax".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonthlyDeductionItem {
+    #[serde(default = "default_ded_id")]
+    pub id: String,
+    #[serde(default, deserialize_with = "de_string_or_empty")]
+    pub name: String,
+    #[serde(default, deserialize_with = "de_decimal_or_zero")]
+    pub amount: Decimal,
+    #[serde(default = "default_pretax")]
+    pub tax_treatment: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct DeductionsData {
@@ -217,6 +238,8 @@ pub struct DeductionsData {
     pub ira: RetirementData,
     #[serde(default)]
     pub savings: ContributionData,
+    #[serde(default)]
+    pub monthly_deductions: Vec<MonthlyDeductionItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

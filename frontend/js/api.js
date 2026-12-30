@@ -605,7 +605,8 @@ async function forceSync() {
         deductions: {
             "401k": { type: getStr('401k-type'), value: getVal('401k-value'), taxCategory: getStr('401k-tax-type') },
             ira: { type: getStr('ira-type'), value: getVal('ira-value'), taxCategory: getStr('ira-tax-type'), lumpsums: iraLumpSumsData },
-            savings: { type: getStr('savings-type'), value: getVal('savings-value') }
+            savings: { type: getStr('savings-type'), value: getVal('savings-value') },
+            monthlyDeductions: monthlyDeductionsData
         },
         expenses: expenseData,
         limits: limitsData,
@@ -690,6 +691,11 @@ async function forceSync() {
             setText('sum-stipend', `+${fmt(c.stipend)}`);
             setText('sum-taxes', `-${fmt(c.taxes)}`);
             setText('sum-401k', `-${fmt(c.deduction_401k_monthly)}`);
+            const dedTot = Number(c.monthly_deductions_total) || 0;
+            const dedRow = document.getElementById('monthly-deductions-cashflow-row');
+            if (dedRow) dedRow.classList.toggle('hidden', dedTot <= 0);
+            setText('sum-monthly-deductions', `-${fmt(dedTot)}`);
+            setText('year-monthly-deductions', `-${fmt(dedTot * 12)}/yr`);
             setText('sum-net', fmt(c.net_income));
             setText('sum-ira', `-${fmt(c.ira_monthly_cash_flow)}`);
             setText('sum-savings', `-${fmt(c.savings_monthly)}`);
@@ -712,7 +718,7 @@ async function forceSync() {
             const taxesV = Math.max(0, Number(c.taxes) || 0);
             const retV = Math.max(0, (Number(c.deduction_401k_monthly) || 0) + (Number(c.ira_monthly_cash_flow) || 0));
             const savV = Math.max(0, Number(c.savings_monthly) || 0);
-            const expV = Math.max(0, Number(c.total_expenses) || 0);
+            const expV = Math.max(0, (Number(c.total_expenses) || 0) + (Number(c.monthly_deductions_total) || 0));
             const remV = Math.max(0, Number(c.remaining_balance) || 0);
             const segTot = Math.max(0.01, taxesV + retV + savV + expV + remV);
             const setW = (id, pctId, v) => {

@@ -682,6 +682,18 @@
                                         </div>
                                     </div>
 
+                                    <!-- Monthly Payroll Deductions (Health, Dental, HSA, etc.) -->
+                                    <div class="pt-3 border-t border-gray-700/60 space-y-2.5">
+                                        <div class="flex items-center justify-between gap-2">
+                                            <div class="flex items-center gap-2 min-w-0">
+                                                <span class="text-xs font-bold text-amber-300 uppercase tracking-wider">Monthly Deductions</span>
+                                                <span id="monthly-deductions-total-badge" class="text-[11px] font-mono font-semibold text-amber-400 bg-amber-400/10 px-2 py-0.5 rounded border border-amber-400/20">-$0.00/mo</span>
+                                            </div>
+                                            <button type="button" onclick="addMonthlyDeduction()" class="text-[11px] font-semibold text-amber-300 hover:text-white bg-amber-500/15 hover:bg-amber-600/40 px-2.5 py-1 rounded border border-amber-500/30 transition whitespace-nowrap flex-shrink-0">+ Deduction</button>
+                                        </div>
+                                        <div id="monthly-deductions-list" class="bb-deductions-grid grid gap-2"></div>
+                                    </div>
+
                                     <!-- Unified Full-Width Quick Calculations Banner -->
                                     <div class="mt-4 pt-3 border-t border-gray-700 bg-gray-900/50 p-3 rounded-xl border border-gray-700/60">
                                         <div class="text-xs font-bold text-gray-300 uppercase tracking-wider mb-2 pb-1 border-b border-gray-700/60 flex items-center justify-between gap-2">
@@ -1097,7 +1109,7 @@
                                 <div id="bb-update-status-box" class="mb-5 flex flex-wrap items-center justify-between gap-3 text-[11px] bg-gray-900/70 border border-gray-700/70 rounded-lg px-3.5 py-2.5">
                                     <div class="flex flex-wrap items-center gap-2.5 min-w-0">
                                         <span id="bb-update-status-dot" class="w-2 h-2 rounded-full bg-gray-500 shrink-0"></span>
-                                        <span id="bb-app-version-label" class="text-[11px] font-mono font-bold text-brand-300 bg-brand-500/10 border border-brand-500/25 px-1.5 py-0.5 rounded shrink-0">v0.7.7</span>
+                                        <span id="bb-app-version-label" class="text-[11px] font-mono font-bold text-brand-300 bg-brand-500/10 border border-brand-500/25 px-1.5 py-0.5 rounded shrink-0">v0.7.8</span>
                                         <span id="bb-update-status-text" class="font-mono text-gray-300 truncate">Checking update status...</span>
                                         <span id="bb-update-checked-at" class="text-[10px] font-mono text-gray-500 shrink-0"></span>
                                     </div>
@@ -1669,6 +1681,13 @@
                                             <div class="text-right leading-tight">
                                                 <div id="sum-401k" class="text-blue-400">-$0.00</div>
                                                 <div id="year-401k" class="text-[10px] text-gray-500/80">-$0.00/yr</div>
+                                            </div>
+                                        </div>
+                                        <div id="monthly-deductions-cashflow-row" class="hidden flex justify-between items-center text-gray-400">
+                                            <span class="text-xs">Deductions</span>
+                                            <div class="text-right leading-tight">
+                                                <div id="sum-monthly-deductions" class="text-amber-400">-$0.00</div>
+                                                <div id="year-monthly-deductions" class="text-[10px] text-gray-500/80">-$0.00/yr</div>
                                             </div>
                                         </div>
 

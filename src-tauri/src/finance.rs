@@ -37,6 +37,8 @@ pub struct BudgetCalculations {
     pub total_gross_monthly: Decimal,
     pub deduction_401k_monthly: Decimal,
     pub annual_401k: Decimal,
+    pub pretax_deductions_monthly: Decimal,
+    pub monthly_deductions_total: Decimal,
     pub ira_monthly_cash_flow: Decimal,
     pub raw_annual_ira: Decimal,
     pub taxable_income_monthly: Decimal,
@@ -138,6 +140,19 @@ pub fn calculate_budget(config: &mut BudgetConfig, today_date: &str) -> BudgetCa
         }
     };
 
+    // --- Monthly Payroll Deductions (Pre-Tax & Post-Tax) ---
+    let mut pretax_deductions_monthly = Decimal::ZERO;
+    let mut posttax_deductions_monthly = Decimal::ZERO;
+    for item in &config.deductions.monthly_deductions {
+        let amt = item.amount.max(Decimal::ZERO);
+        if item.tax_treatment == "pretax" {
+            pretax_deductions_monthly += amt;
+        } else {
+            posttax_deductions_monthly += amt;
+        }
+    }
+    let monthly_deductions_total = pretax_deductions_monthly + posttax_deductions_monthly;
+
     // --- Taxable Income & Taxes ---
     let mut taxable_income = gross_monthly;
     if config.deductions.retirement_401k.tax_category == "traditional" {
@@ -146,12 +161,14 @@ pub fn calculate_budget(config: &mut BudgetConfig, today_date: &str) -> BudgetCa
     if config.deductions.ira.tax_category == "traditional" {
         taxable_income -= annual_ira_tax_limit / twelve;
     }
+    taxable_income -= pretax_deductions_monthly;
     taxable_income = taxable_income.max(Decimal::ZERO);
 
     let tax_rate = config.income.tax_rate.clamp(Decimal::ZERO, hundred);
     let taxes = taxable_income * (tax_rate / hundred);
 
-    let net_income = (total_gross_monthly - deduction_401k - taxes).max(Decimal::ZERO);
+    let net_income =
+        (total_gross_monthly - deduction_401k - monthly_deductions_total - taxes).max(Decimal::ZERO);
 
     // --- Savings ---
     let mut val_savings = config.deductions.savings.value.max(Decimal::ZERO);
@@ -262,6 +279,8 @@ pub fn calculate_budget(config: &mut BudgetConfig, today_date: &str) -> BudgetCa
         total_gross_monthly: round2(total_gross_monthly),
         deduction_401k_monthly: round2(deduction_401k),
         annual_401k: round2(annual_401k),
+        pretax_deductions_monthly: round2(pretax_deductions_monthly),
+        monthly_deductions_total: round2(monthly_deductions_total),
         ira_monthly_cash_flow: round2(ira_monthly_cash_flow),
         raw_annual_ira: round2(raw_annual_ira),
         taxable_income_monthly: round2(taxable_income),
@@ -580,5 +599,40 @@ mod tests {
         let res = calculate_budget(&mut cfg, "2026-10-05");
         assert_eq!(res.gross_monthly, dec!(0.00));
         assert_eq!(res.yearly_remaining_balance, dec!(-1200.00));
+    }
+
+    #[test]
+    fn test_monthly_deductions_pretax_vs_posttax() {
+        use crate::models::MonthlyDeductionItem;
+        let mut cfg = BudgetConfig {
+            active_year: "2026".to_string(),
+            ..Default::default()
+        };
+        cfg.income.yearly_salary = dec!(60000); // $5,000/mo
+        cfg.income.tax_rate = dec!(20);
+        cfg.deductions.monthly_deductions = vec![
+            MonthlyDeductionItem {
+                id: "d1".into(),
+                name: "Health Insurance".into(),
+                amount: dec!(200),
+                tax_treatment: "pretax".into(),
+            },
+            MonthlyDeductionItem {
+                id: "d2".into(),
+                name: "Life Insurance".into(),
+                amount: dec!(50),
+                tax_treatment: "posttax".into(),
+            },
+        ];
+
+        let res = calculate_budget(&mut cfg, "2026-10-05");
+        assert_eq!(res.pretax_deductions_monthly, dec!(200.00));
+        assert_eq!(res.monthly_deductions_total, dec!(250.00));
+        // Taxable = 5000 - 200 (pretax only) = 4800 -> tax = 20% = 960
+        assert_eq!(res.taxable_income_monthly, dec!(4800.00));
+        assert_eq!(res.taxes, dec!(960.00));
+        // Net = 5000 - 250 (total deductions) - 960 (taxes) = 3790
+        assert_eq!(res.net_income, dec!(3790.00));
+        assert_eq!(res.remaining_balance, dec!(3790.00));
     }
 }
