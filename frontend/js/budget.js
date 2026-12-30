@@ -2181,81 +2181,187 @@ async function uploadAssetImages(id, files) {
 
 
 
+const ACCOUNT_TAG_COLUMNS = [
+    { key: 'checking', label: 'Checking', tagValue: 'Checking', headerColor: 'text-sky-400', badgeClass: 'text-sky-300 bg-sky-400/10 border-sky-400/25', addClass: 'text-sky-400 hover:text-sky-300 bg-sky-400/10 hover:bg-sky-400/20' },
+    { key: 'savings', label: 'Savings', tagValue: 'Savings', headerColor: 'text-emerald-400', badgeClass: 'text-emerald-300 bg-emerald-400/10 border-emerald-400/25', addClass: 'text-emerald-400 hover:text-emerald-300 bg-emerald-400/10 hover:bg-emerald-400/20' },
+    { key: 'retirement', label: 'Retirement', tagValue: 'Retirement', headerColor: 'text-amber-400', badgeClass: 'text-amber-300 bg-amber-400/10 border-amber-400/25', addClass: 'text-amber-400 hover:text-amber-300 bg-amber-400/10 hover:bg-amber-400/20' }
+];
+
+function normalizeAccountTagKey(rawTag) {
+    const t = String(rawTag || '').trim().toLowerCase();
+    if (t === 'checking' || t === 'savings' || t === 'retirement') return t;
+    return 'untagged';
+}
+
 function renderAccounts() {
     const container = document.getElementById('accounts-list');
     if(!container) return;
+    const savedScroll = captureScrollState();
     container.innerHTML = '';
 
-    const filtered = accountsData.filter(a => !accountSearchQuery || String(a.name || '').toLowerCase().includes(accountSearchQuery));
+    const filtered = accountsData.filter(a => {
+        if (!accountSearchQuery) return true;
+        const nameMatch = String(a.name || '').toLowerCase().includes(accountSearchQuery);
+        const tagMatch = String(a.tag || '').toLowerCase().includes(accountSearchQuery);
+        return nameMatch || tagMatch;
+    });
 
+    const grouped = { checking: [], savings: [], retirement: [], untagged: [] };
     filtered.forEach(acc => {
+        acc.history = Array.isArray(acc.history) ? acc.history : [];
         acc.history.sort((a, b) => new Date(b.date) - new Date(a.date));
-        const current = acc.history.length > 0 ? acc.history[0] : null;
-        const previous = acc.history.length > 1 ? acc.history[1] : null;
+        const key = normalizeAccountTagKey(acc.tag);
+        grouped[key].push(acc);
+    });
 
-        const balFmt = current ? `$${current.balance.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}` : '$0.00';
-        const dateStr = current ? `Last Logged: ${current.date}` : 'No history yet';
+    const columnsToRender = [...ACCOUNT_TAG_COLUMNS];
+    if (grouped.untagged.length > 0) {
+        columnsToRender.push({
+            key: 'untagged',
+            label: 'Untagged',
+            tagValue: '',
+            headerColor: 'text-gray-400',
+            badgeClass: 'text-gray-300 bg-gray-700/40 border-gray-600/40',
+            addClass: ''
+        });
+    }
 
-        let deltaHtml = '';
-        if (current && previous) {
-            const delta = current.balance - previous.balance;
-            const isPos = delta >= 0;
-            const val = Math.abs(delta).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-            deltaHtml = `<span class="text-[10px] font-semibold ${isPos ? 'text-green-400' : 'text-red-400'}">${isPos ? '+' : '-'}$${val}</span>`;
-        }
+    const today = getTodayStr();
+    const fmtBal = (n) => `$${Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-        const today = getTodayStr();
-        const row = document.createElement('div');
-        row.className = 'bg-gray-900/40 p-2.5 rounded-lg border border-gray-700/50 flex flex-col space-y-2 group';
-        row.innerHTML = `
-            <div class="flex items-center justify-between w-full">
-                <div class="flex items-center space-x-2 min-w-0 flex-1 pr-2">
-                    <button onclick="deleteAccount('${acc.id}')" class="delete-action-btn text-gray-600 hover:text-red-400 opacity-75 lg:opacity-0 group-hover:opacity-100 transition px-1 flex-shrink-0" title="Delete">
-                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"></path></svg>
-                    </button>
-                    <input type="text" value="${escapeHtml(acc.name)}"
-                        oninput="updateAccountName('${acc.id}', this.value)"
-                        class="bg-transparent font-medium text-white border-b border-transparent hover:border-gray-600 focus:border-brand-500 focus:border-brand-500 outline-none text-sm w-full placeholder-gray-600 truncate" placeholder="Acc Name">
+    columnsToRender.forEach(col => {
+        const items = grouped[col.key] || [];
+        const colTotal = items.reduce((sum, acc) => {
+            const latest = acc.history.length > 0 ? Number(acc.history[0].balance || 0) : 0;
+            return sum + (isNaN(latest) ? 0 : latest);
+        }, 0);
+
+        const colEl = document.createElement('div');
+        colEl.className = 'bb-account-col flex flex-col gap-2 min-w-0';
+        colEl.dataset.accountCol = col.key;
+
+        const addBtnHtml = col.tagValue
+            ? `<button type="button" onclick="addAccount('${col.tagValue}')" class="${col.addClass} px-2 py-0.5 rounded text-[11px] font-semibold transition whitespace-nowrap flex-shrink-0">+ Add</button>`
+            : `<span class="text-[10px] text-gray-500 italic">Assign a tag</span>`;
+
+        colEl.innerHTML = `
+            <div class="flex items-center justify-between gap-2 pb-1.5 border-b border-gray-700/60">
+                <div class="flex items-center gap-1.5 min-w-0">
+                    <span class="text-[11px] font-bold uppercase tracking-wider ${col.headerColor}">${col.label}</span>
+                    <span class="text-[11px] font-mono font-semibold text-gray-400">(${fmtBal(colTotal)})</span>
                 </div>
-                <div class="flex items-center space-x-2 flex-shrink-0">
-                    <span class="font-mono text-gray-200 text-sm font-semibold">${balFmt}</span>
-                    ${deltaHtml}
-                </div>
-            </div>
-            
-            <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between w-full px-1 text-[11px] text-gray-400 border-t border-gray-800/60 pt-2 gap-2">
-                <span class="text-gray-400 font-mono text-[10px] sm:text-[11px]">${dateStr}</span>
-                <div class="flex items-center space-x-1.5 w-full sm:w-auto justify-start">
-                    <div class="relative flex items-center w-32">
-                        <input type="text" id="acc-date-${acc.id}" value="${today}" placeholder="YYYY-MM-DD"
-                            onchange="commitHybridDate(this)"
-                            class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-2 pr-6 text-xs text-gray-300 font-mono focus:border-brand-500 outline-none" title="Type date (YYYY-MM-DD or MM/DD/YYYY) or click calendar">
-                        <input type="date" value="${today}" tabindex="-1"
-                            onchange="syncHybridDateFromPicker(this)"
-                            class="sr-only pointer-events-none">
-                        <button type="button" onclick="openHybridDatePicker(this)" class="absolute right-1.5 text-gray-400 hover:text-brand-300 p-0.5" title="Open date picker">
-                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
-                        </button>
-                    </div>
-                    <div class="relative w-24">
-                        <span class="absolute left-1.5 top-1 text-gray-500 text-xs">$</span>
-                        <input type="number" id="acc-bal-${acc.id}" class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-4 pr-1 text-xs text-gray-300 focus:border-brand-500 outline-none font-mono" placeholder="Bal">
-                    </div>
-                    <button onclick="logAccountBalance('${acc.id}')" class="bg-brand-600/20 hover:bg-brand-600/40 text-purple-400 border border-purple-500/30 px-2.5 py-1 rounded text-xs font-semibold transition whitespace-nowrap">Log</button>
-                </div>
+                ${addBtnHtml}
             </div>
         `;
-        container.appendChild(row);
+
+        const listWrap = document.createElement('div');
+        listWrap.className = 'flex flex-col gap-2';
+
+        if (items.length === 0) {
+            listWrap.innerHTML = `<div class="text-[11px] text-gray-500 italic text-center py-4 rounded-lg border border-dashed border-gray-700/50">No ${col.label.toLowerCase()} accounts</div>`;
+        } else {
+            items.forEach(acc => {
+                const current = acc.history.length > 0 ? acc.history[0] : null;
+                const previous = acc.history.length > 1 ? acc.history[1] : null;
+
+                const balFmt = current ? fmtBal(current.balance) : '$0.00';
+                const dateStr = current ? `Logged: ${current.date}` : 'No history yet';
+
+                let deltaHtml = '';
+                if (current && previous) {
+                    const delta = current.balance - previous.balance;
+                    const isPos = delta >= 0;
+                    const val = Math.abs(delta).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                    deltaHtml = `<span class="text-[10px] font-mono font-semibold ${isPos ? 'text-green-400' : 'text-red-400'}">${isPos ? '+' : '-'}$${val}</span>`;
+                }
+
+                const curKey = normalizeAccountTagKey(acc.tag);
+                const tagSelectHtml = `
+                    <select onchange="updateAccountTag('${acc.id}', this.value)"
+                        class="bb-acc-tag-select text-[10px] font-semibold uppercase tracking-wide rounded px-1.5 py-0.5 border cursor-pointer outline-none ${col.badgeClass}"
+                        title="Account category tag">
+                        ${curKey === 'untagged' ? '<option value="" selected>Untagged</option>' : ''}
+                        <option value="Checking" ${curKey === 'checking' ? 'selected' : ''}>Checking</option>
+                        <option value="Savings" ${curKey === 'savings' ? 'selected' : ''}>Savings</option>
+                        <option value="Retirement" ${curKey === 'retirement' ? 'selected' : ''}>Retirement</option>
+                    </select>
+                `;
+
+                const row = document.createElement('div');
+                row.className = 'bg-gray-900/40 p-2.5 rounded-lg border border-gray-700/50 flex flex-col space-y-2 group min-w-0';
+                row.innerHTML = `
+                    <div class="flex items-center justify-between gap-2 w-full min-w-0">
+                        <div class="flex items-center space-x-1.5 min-w-0 flex-1">
+                            <button onclick="deleteAccount('${acc.id}')" class="delete-action-btn text-gray-600 hover:text-red-400 opacity-75 lg:opacity-0 group-hover:opacity-100 transition px-0.5 flex-shrink-0" title="Delete account">
+                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                            </button>
+                            <input type="text" id="acc-name-${acc.id}" value="${escapeHtml(acc.name)}"
+                                oninput="updateAccountName('${acc.id}', this.value)"
+                                class="bg-transparent font-medium text-white border-b border-transparent hover:border-gray-600 focus:border-brand-500 outline-none text-sm w-full min-w-0 placeholder-gray-600 truncate" placeholder="Account Name">
+                        </div>
+                        <div class="flex flex-col items-end flex-shrink-0">
+                            <span class="font-mono text-gray-100 text-sm font-semibold">${balFmt}</span>
+                            ${deltaHtml}
+                        </div>
+                    </div>
+
+                    <div class="flex items-center justify-between gap-2 text-[10px] text-gray-400">
+                        ${tagSelectHtml}
+                        <span class="text-gray-400 font-mono truncate">${dateStr}</span>
+                    </div>
+
+                    <div class="flex items-center gap-1.5 w-full border-t border-gray-800/60 pt-2">
+                        <div class="relative flex items-center flex-1 min-w-[104px]">
+                            <input type="text" id="acc-date-${acc.id}" value="${today}" placeholder="YYYY-MM-DD"
+                                onchange="commitHybridDate(this)"
+                                class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-2 pr-6 text-[11px] text-gray-300 font-mono focus:border-brand-500 outline-none" title="Type date (YYYY-MM-DD or MM/DD/YYYY) or click calendar">
+                            <input type="date" value="${today}" tabindex="-1"
+                                onchange="syncHybridDateFromPicker(this)"
+                                class="sr-only pointer-events-none">
+                            <button type="button" onclick="openHybridDatePicker(this)" class="absolute right-1.5 text-gray-400 hover:text-brand-300 p-0.5" title="Open date picker">
+                                <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                            </button>
+                        </div>
+                        <div class="relative w-24 flex-shrink-0">
+                            <span class="absolute left-1.5 top-1 text-gray-500 text-[11px]">$</span>
+                            <input type="number" id="acc-bal-${acc.id}" class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-4 pr-1 text-[11px] text-gray-300 focus:border-brand-500 outline-none font-mono" placeholder="Bal">
+                        </div>
+                        <button onclick="logAccountBalance('${acc.id}')" class="bg-brand-600/20 hover:bg-brand-600/40 text-purple-400 border border-purple-500/30 px-2 py-1 rounded text-[11px] font-semibold transition whitespace-nowrap flex-shrink-0">Log</button>
+                    </div>
+                `;
+                listWrap.appendChild(row);
+            });
+        }
+
+        colEl.appendChild(listWrap);
+        container.appendChild(colEl);
     });
+
     toggleBackgroundLocks(isBackgroundProcessActive);
+    restoreScrollState(savedScroll);
 }
 
-function addAccount() {
+function addAccount(defaultTag) {
     window.openSection('content-accounts', 'icon-accounts');
     clearSearch('account');
-    accountsData.unshift({ id: Date.now().toString(), name: 'Account', history: [] });
+    const tag = (typeof defaultTag === 'string' && defaultTag.trim()) ? defaultTag.trim() : 'Checking';
+    const newId = Date.now().toString();
+    accountsData.unshift({ id: newId, name: 'Account', tag, history: [] });
     renderAccounts();
     calculateAndUpdateUI();
+    requestAnimationFrame(() => {
+        const nameEl = document.getElementById(`acc-name-${newId}`);
+        if (nameEl) { nameEl.focus(); nameEl.select(); }
+    });
+}
+
+function updateAccountTag(id, tag) {
+    const acc = accountsData.find(a => a.id === id);
+    if (acc) {
+        acc.tag = tag;
+        renderAccounts();
+        if (typeof scheduleBackgroundSync === 'function') scheduleBackgroundSync();
+    }
 }
 
 function updateAccountName(id, name) {

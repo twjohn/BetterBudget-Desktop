@@ -294,6 +294,8 @@ pub struct AccountItem {
     pub id: String,
     #[serde(default, deserialize_with = "de_string_or_empty")]
     pub name: String,
+    #[serde(default, deserialize_with = "de_string_or_empty")]
+    pub tag: String,
     #[serde(default)]
     pub history: Vec<AccountHistory>,
 }

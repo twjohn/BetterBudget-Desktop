@@ -853,7 +853,7 @@ html[data-density="compact"] #credit-cards-list {
 }
 
 html[data-density="compact"] #purchases-list > div,
-html[data-density="compact"] #accounts-list > div,
+html[data-density="compact"] #accounts-list .bb-account-col > div > div,
 html[data-density="compact"] #credit-cards-list > div,
 html[data-density="compact"] #physical-assets-list .rounded-lg.p-2\.5,
 html[data-density="compact"] #physical-assets-list .p-2\.5 {
@@ -1065,5 +1065,17 @@ html[data-privacy="1"] canvas {
 /* Fluid collapsed Income & Contributions strip (zero overlap at any split width) */
 .bb-condensed-grid {
     grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)) !important;
+}
+
+/* Account Balances: responsive Checking / Savings / Retirement columns */
+.bb-accounts-cols {
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)) !important;
+    align-items: start;
+}
+
+.bb-acc-tag-select {
+    background-color: rgb(var(--color-gray-900)) !important;
+    font-size: 10px !important;
+    line-height: 1.2 !important;
 }
 
