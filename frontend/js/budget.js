@@ -2184,12 +2184,13 @@ async function uploadAssetImages(id, files) {
 const ACCOUNT_TAG_COLUMNS = [
     { key: 'checking', label: 'Checking', tagValue: 'Checking', headerColor: 'text-sky-400', badgeClass: 'text-sky-300 bg-sky-400/10 border-sky-400/25', addClass: 'text-sky-400 hover:text-sky-300 bg-sky-400/10 hover:bg-sky-400/20' },
     { key: 'savings', label: 'Savings', tagValue: 'Savings', headerColor: 'text-emerald-400', badgeClass: 'text-emerald-300 bg-emerald-400/10 border-emerald-400/25', addClass: 'text-emerald-400 hover:text-emerald-300 bg-emerald-400/10 hover:bg-emerald-400/20' },
-    { key: 'retirement', label: 'Retirement', tagValue: 'Retirement', headerColor: 'text-amber-400', badgeClass: 'text-amber-300 bg-amber-400/10 border-amber-400/25', addClass: 'text-amber-400 hover:text-amber-300 bg-amber-400/10 hover:bg-amber-400/20' }
+    { key: 'retirement', label: 'Retirement & Investment', tagValue: 'Retirement & Investment', headerColor: 'text-amber-400', badgeClass: 'text-amber-300 bg-amber-400/10 border-amber-400/25', addClass: 'text-amber-400 hover:text-amber-300 bg-amber-400/10 hover:bg-amber-400/20' }
 ];
 
 function normalizeAccountTagKey(rawTag) {
     const t = String(rawTag || '').trim().toLowerCase();
-    if (t === 'checking' || t === 'savings' || t === 'retirement') return t;
+    if (t === 'checking' || t === 'savings') return t;
+    if (t === 'retirement' || t === 'retirement & investment' || t === 'investment' || t === 'investments') return 'retirement';
     return 'untagged';
 }
 
@@ -2283,7 +2284,7 @@ function renderAccounts() {
                         ${curKey === 'untagged' ? '<option value="" selected>Untagged</option>' : ''}
                         <option value="Checking" ${curKey === 'checking' ? 'selected' : ''}>Checking</option>
                         <option value="Savings" ${curKey === 'savings' ? 'selected' : ''}>Savings</option>
-                        <option value="Retirement" ${curKey === 'retirement' ? 'selected' : ''}>Retirement</option>
+                        <option value="Retirement & Investment" ${curKey === 'retirement' ? 'selected' : ''}>Retirement & Investment</option>
                     </select>
                 `;
 
