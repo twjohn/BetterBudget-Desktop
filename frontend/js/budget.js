@@ -348,22 +348,22 @@ function renderMonthlyDeductions() {
     monthlyDeductionsData.forEach(item => {
         const isPretax = (item.taxTreatment || 'pretax') === 'pretax';
         const row = document.createElement('div');
-        row.className = 'flex items-center gap-1.5 bg-gray-900/50 px-2 py-1.5 rounded-lg border border-gray-700/50 group min-w-0';
+        row.className = 'flex items-center gap-2 bg-gray-900/40 px-2.5 py-2 rounded-lg border border-gray-700/50 group min-w-0';
         row.innerHTML = `
             <button type="button" onclick="deleteMonthlyDeduction('${item.id}')" class="delete-action-btn text-gray-600 hover:text-red-400 opacity-75 lg:opacity-0 group-hover:opacity-100 transition px-0.5 flex-shrink-0" title="Remove deduction">
                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
             </button>
             <input type="text" id="ded-name-${item.id}" value="${escapeHtml(item.name || '')}"
                 oninput="updateMonthlyDeduction('${item.id}', 'name', this.value)"
-                class="flex-1 min-w-0 bg-transparent text-xs text-white border-b border-transparent hover:border-gray-600 focus:border-brand-500 outline-none truncate" placeholder="e.g. Health Insurance">
-            <div class="relative w-20 flex-shrink-0">
-                <span class="absolute left-1.5 top-1 text-gray-500 text-[11px]">$</span>
+                class="flex-1 min-w-0 bg-transparent font-medium text-sm text-white border-b border-transparent hover:border-gray-600 focus:border-brand-500 outline-none py-0.5 px-1 truncate placeholder-gray-600" placeholder="e.g. Health Insurance">
+            <div class="relative w-24 flex-shrink-0">
+                <span class="absolute left-2 top-1.5 text-gray-500 text-xs">$</span>
                 <input type="number" step="0.01" min="0" value="${item.amount ?? 0}"
                     oninput="updateMonthlyDeduction('${item.id}', 'amount', this.value)"
-                    class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-4 pr-1 text-xs font-mono text-amber-300 focus:border-brand-500 outline-none" placeholder="0.00" title="Monthly deduction amount">
+                    class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-5 pr-1.5 text-sm font-mono text-amber-300 focus:border-brand-500 outline-none" placeholder="0.00" title="Monthly deduction amount">
             </div>
             <select onchange="updateMonthlyDeduction('${item.id}', 'taxTreatment', this.value)"
-                class="bg-gray-800 border border-gray-700 rounded py-1 px-1 text-[10px] font-semibold text-gray-300 outline-none cursor-pointer flex-shrink-0"
+                class="bg-gray-800 border border-gray-700 rounded py-1 px-2 text-xs font-medium text-gray-200 outline-none cursor-pointer flex-shrink-0"
                 title="Pre-Tax reduces taxable income; Post-Tax is deducted after taxes">
                 <option value="pretax" ${isPretax ? 'selected' : ''}>Pre-Tax</option>
                 <option value="posttax" ${!isPretax ? 'selected' : ''}>Post-Tax</option>

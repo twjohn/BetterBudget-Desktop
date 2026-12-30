@@ -518,6 +518,7 @@ textarea:focus {
 }
 
 /* --- GHOST-INPUT LEDGER ROWS (Looks like printed text until hovered/focused) --- */
+#monthly-deductions-list input[type="text"],
 #section-expenses input[type="text"],
 #section-expenses input[type="number"],
 #section-accounts input[type="text"],
@@ -532,6 +533,7 @@ textarea:focus {
     border-color: transparent !important;
 }
 
+#monthly-deductions-list input[type="text"]:hover,
 #section-expenses input:hover,
 #section-accounts input:hover,
 #section-creditcards input:hover,
@@ -541,6 +543,7 @@ textarea:focus {
     border-color: var(--bb-hairline) !important;
 }
 
+#monthly-deductions-list input[type="text"]:focus,
 #section-expenses input:focus,
 #section-accounts input:focus,
 #section-creditcards input:focus,
