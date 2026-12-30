@@ -19,7 +19,6 @@ use tauri::{AppHandle, Emitter, State};
 pub struct AppState {
     pub storage: StorageManager,
     pub unlocked: AtomicBool,
-    pub tax_vault_unlocked: AtomicBool,
     pub sync_progress: Arc<Mutex<SyncProgress>>,
     pub sync_cancel: Arc<AtomicBool>,
 }
@@ -27,12 +26,9 @@ pub struct AppState {
 impl AppState {
     pub fn new() -> Self {
         let storage = StorageManager::new_default().expect("Failed to init BetterBudget data dir");
-        let auth_rec = auth::load_auth(&storage.auth_file());
-        let is_valid = auth_rec.has_valid_session();
         Self {
             storage,
-            unlocked: AtomicBool::new(is_valid),
-            tax_vault_unlocked: AtomicBool::new(false),
+            unlocked: AtomicBool::new(false),
             sync_progress: Arc::new(Mutex::new(SyncProgress::default())),
             sync_cancel: Arc::new(AtomicBool::new(false)),
         }
@@ -51,16 +47,44 @@ pub struct UploadedFile {
 pub fn auth_status(state: State<'_, AppState>) -> Value {
     let rec = auth::load_auth(&state.storage.auth_file());
     json!({
-        "needs_setup": !rec.has_password(),
+        "needs_setup": false,
+        "has_legacy_password": rec.has_password(),
         "unlocked": state.unlocked.load(Ordering::Relaxed)
     })
 }
 
 #[tauri::command]
 pub fn auth_validate(state: State<'_, AppState>) -> Value {
-    let rec = auth::load_auth(&state.storage.auth_file());
-    let valid = rec.has_valid_session() && state.unlocked.load(Ordering::Relaxed);
-    json!({ "valid": valid })
+    json!({ "valid": state.unlocked.load(Ordering::Relaxed) })
+}
+
+#[tauri::command]
+pub async fn auth_unlock_windows_hello(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    #[cfg(target_os = "windows")]
+    let hwnd_raw = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(target_os = "windows"))]
+    let hwnd_raw: isize = {
+        let _ = &window;
+        0
+    };
+
+    let verified = tauri::async_runtime::spawn_blocking(move || {
+        prompt_windows_hello_or_password(hwnd_raw, "Unlock BetterBudget")
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    if !verified {
+        return Err("Windows verification was cancelled.".to_string());
+    }
+    state.unlocked.store(true, Ordering::Relaxed);
+    Ok(json!({
+        "status": "success",
+        "session_id": "desktop-windows-hello"
+    }))
 }
 
 #[tauri::command]
@@ -107,12 +131,8 @@ pub fn auth_verify(
 
 #[tauri::command]
 pub fn auth_logout(state: State<'_, AppState>) -> Value {
-    state.tax_vault_unlocked.store(false, Ordering::Relaxed);
-    let rec = auth::load_auth(&state.storage.auth_file());
-    if rec.has_password() {
-        let _ = auth::clear_desktop_session(&state.storage.auth_file());
-        state.unlocked.store(false, Ordering::Relaxed);
-    }
+    let _ = auth::clear_desktop_session(&state.storage.auth_file());
+    state.unlocked.store(false, Ordering::Relaxed);
     json!({ "status": "success" })
 }
 
@@ -1501,37 +1521,6 @@ fn scan_tax_docs_dir(base_dir: &str, year_filter: Option<&str>) -> Value {
     })
 }
 
-fn read_tax_vault_require_win_auth(data_dir: &std::path::Path) -> bool {
-    let path = data_dir.join("app_settings.json");
-    std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .and_then(|v| v.get("taxVaultRequireWindowsAuth").and_then(|b| b.as_bool()))
-        .unwrap_or(true)
-}
-
-fn write_tax_vault_require_win_auth(data_dir: &std::path::Path, enabled: bool) -> Result<(), String> {
-    let path = data_dir.join("app_settings.json");
-    let mut obj = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
-    obj.insert("taxVaultRequireWindowsAuth".to_string(), Value::Bool(enabled));
-    let body = serde_json::to_string_pretty(&Value::Object(obj)).map_err(|e| e.to_string())?;
-    std::fs::write(&path, body).map_err(|e| format!("Failed to save setting: {e}"))
-}
-
-fn ensure_tax_vault_unlocked(state: &AppState) -> Result<(), String> {
-    if !read_tax_vault_require_win_auth(&state.storage.data_dir) {
-        return Ok(());
-    }
-    if state.tax_vault_unlocked.load(Ordering::Relaxed) {
-        return Ok(());
-    }
-    Err("Tax Documents Vault is locked. Verify with Windows Hello / Password first.".to_string())
-}
-
 fn detect_cloud_sync_warning(dir: &str) -> Option<String> {
     let lower = dir.to_lowercase();
     for (needle, label) in [
@@ -1599,94 +1588,15 @@ fn prompt_windows_hello_or_password(_hwnd_raw: isize, _reason: &str) -> Result<b
 #[tauri::command]
 pub fn tax_docs_get_info(state: State<'_, AppState>, year: Option<String>) -> Value {
     let dir = read_tax_docs_dir_from_settings(&state.storage.data_dir);
-    let req_auth = read_tax_vault_require_win_auth(&state.storage.data_dir);
-    let is_unlocked = !req_auth || state.tax_vault_unlocked.load(Ordering::Relaxed);
     let cloud_warning = detect_cloud_sync_warning(&dir);
-
-    if !is_unlocked {
-        return json!({
-            "dir": dir,
-            "exists": !dir.is_empty(),
-            "locked": true,
-            "requireWindowsAuth": req_auth,
-            "cloudWarning": cloud_warning,
-            "files": [],
-            "years": []
-        });
-    }
-
     let mut info = scan_tax_docs_dir(&dir, year.as_deref());
     if let Some(obj) = info.as_object_mut() {
-        obj.insert("locked".to_string(), Value::Bool(false));
-        obj.insert("requireWindowsAuth".to_string(), Value::Bool(req_auth));
         obj.insert(
             "cloudWarning".to_string(),
             cloud_warning.map(Value::String).unwrap_or(Value::Null),
         );
     }
     info
-}
-
-#[tauri::command]
-pub async fn tax_docs_unlock_with_windows_auth(
-    window: tauri::WebviewWindow,
-    state: State<'_, AppState>,
-    year: Option<String>,
-) -> Result<Value, String> {
-    #[cfg(target_os = "windows")]
-    let hwnd_raw = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
-    #[cfg(not(target_os = "windows"))]
-    let hwnd_raw: isize = { let _ = &window; 0 };
-
-    let verified = tauri::async_runtime::spawn_blocking(move || {
-        prompt_windows_hello_or_password(hwnd_raw, "Unlock BetterBudget Tax Documents Vault")
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-
-    if !verified {
-        return Err("Windows verification was cancelled.".to_string());
-    }
-    state.tax_vault_unlocked.store(true, Ordering::Relaxed);
-    Ok(tax_docs_get_info(state, year))
-}
-
-#[tauri::command]
-pub fn tax_docs_lock(state: State<'_, AppState>, year: Option<String>) -> Value {
-    state.tax_vault_unlocked.store(false, Ordering::Relaxed);
-    tax_docs_get_info(state, year)
-}
-
-#[tauri::command]
-pub async fn tax_docs_set_windows_auth(
-    window: tauri::WebviewWindow,
-    state: State<'_, AppState>,
-    enabled: bool,
-    year: Option<String>,
-) -> Result<Value, String> {
-    if !enabled && read_tax_vault_require_win_auth(&state.storage.data_dir) {
-        #[cfg(target_os = "windows")]
-        let hwnd_raw = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
-        #[cfg(not(target_os = "windows"))]
-        let hwnd_raw: isize = { let _ = &window; 0 };
-
-        let verified = tauri::async_runtime::spawn_blocking(move || {
-            prompt_windows_hello_or_password(
-                hwnd_raw,
-                "Verify your identity to disable Tax Vault lock",
-            )
-        })
-        .await
-        .map_err(|e| e.to_string())??;
-        if !verified {
-            return Err("Windows verification was cancelled.".to_string());
-        }
-    }
-    write_tax_vault_require_win_auth(&state.storage.data_dir, enabled)?;
-    if !enabled {
-        state.tax_vault_unlocked.store(true, Ordering::Relaxed);
-    }
-    Ok(tax_docs_get_info(state, year))
 }
 
 #[tauri::command]
@@ -1718,7 +1628,6 @@ pub fn tax_docs_open_folder(
     state: State<'_, AppState>,
     year: Option<String>,
 ) -> Result<(), String> {
-    ensure_tax_vault_unlocked(&state)?;
     let base = read_tax_docs_dir_from_settings(&state.storage.data_dir);
     if base.trim().is_empty() {
         return Err("No Tax Documents directory configured yet.".to_string());
@@ -1737,7 +1646,6 @@ pub async fn tax_docs_add_files(
     state: State<'_, AppState>,
     year: String,
 ) -> Result<Value, String> {
-    ensure_tax_vault_unlocked(&state)?;
     let base = read_tax_docs_dir_from_settings(&state.storage.data_dir);
     if base.trim().is_empty() {
         return Err("Choose a Tax Documents directory first.".to_string());
@@ -1787,7 +1695,6 @@ pub fn tax_docs_upload_bytes(
     filename: String,
     bytes: Vec<u8>,
 ) -> Result<Value, String> {
-    ensure_tax_vault_unlocked(&state)?;
     let base = read_tax_docs_dir_from_settings(&state.storage.data_dir);
     if base.trim().is_empty() {
         return Err("Choose a Tax Documents directory first.".to_string());
@@ -1811,7 +1718,6 @@ pub fn tax_docs_upload_bytes(
 
 #[tauri::command]
 pub fn tax_docs_open_file(state: State<'_, AppState>, full_path: String) -> Result<(), String> {
-    ensure_tax_vault_unlocked(&state)?;
     let base = read_tax_docs_dir_from_settings(&state.storage.data_dir);
     let valid = validate_inside_tax_dir(&base, &full_path)?;
     open::that(&valid).map_err(|e| format!("Failed to open document: {e}"))
@@ -1823,7 +1729,6 @@ pub fn tax_docs_delete_file(
     full_path: String,
     year: Option<String>,
 ) -> Result<Value, String> {
-    ensure_tax_vault_unlocked(&state)?;
     let base = read_tax_docs_dir_from_settings(&state.storage.data_dir);
     let valid = validate_inside_tax_dir(&base, &full_path)?;
     std::fs::remove_file(&valid).map_err(|e| format!("Failed to delete document: {e}"))?;

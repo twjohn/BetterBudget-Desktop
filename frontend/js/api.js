@@ -352,6 +352,42 @@ async function downloadFile(url, filename) {
     }
 }
 
+async function unlockWithWindowsHello() {
+    const errEl = document.getElementById('auth-error');
+    const btn = document.getElementById('auth-winhello-btn');
+    if (errEl) errEl.classList.add('hidden');
+    if (btn) { btn.disabled = true; btn.textContent = 'Waiting for Windows Security...'; }
+    try {
+        if (!window.__TAURI__ || !window.__TAURI__.core) {
+            throw new Error('Windows Hello requires the desktop app.');
+        }
+        const data = await window.__TAURI__.core.invoke('auth_unlock_windows_hello');
+        if (data && data.session_id) localStorage.setItem('budget_session_id', data.session_id);
+        document.getElementById('auth-overlay')?.classList.add('hidden');
+        if (errEl) errEl.classList.add('hidden');
+        if (document.activeElement) document.activeElement.blur();
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        initializeApplication();
+    } catch (e) {
+        if (errEl) {
+            errEl.textContent = String(e || 'Windows verification cancelled.');
+            errEl.classList.remove('hidden');
+        }
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Unlock with Windows Hello / PIN'; }
+    }
+}
+
+function toggleLegacyPasswordLogin() {
+    const form = document.getElementById('auth-form');
+    if (form) {
+        form.classList.toggle('hidden');
+        if (!form.classList.contains('hidden')) {
+            document.getElementById('auth-password')?.focus();
+        }
+    }
+}
+
 async function checkAuthentication() {
     const sessionId = localStorage.getItem('budget_session_id');
     if (sessionId) {
@@ -377,24 +413,19 @@ async function checkAuthentication() {
 
         const overlay = document.getElementById('auth-overlay');
         const form = document.getElementById('auth-form');
+        const fallbackBtn = document.getElementById('auth-fallback-toggle');
         const title = document.getElementById('auth-title');
         const subtitle = document.getElementById('auth-subtitle');
-        const btn = document.getElementById('auth-submit-btn');
 
         overlay.classList.remove('hidden');
-        form.classList.remove('hidden');
+        if (form) form.classList.add('hidden');
+        if (fallbackBtn) fallbackBtn.classList.toggle('hidden', !data.has_legacy_password);
+        if (title) title.textContent = "Unlock BetterBudget";
+        if (subtitle) subtitle.textContent = "Verify with Windows Hello, PIN, or Windows password.";
+        authNeedsSetup = false;
 
-        if (data.needs_setup) {
-            authNeedsSetup = true;
-            title.textContent = "Setup Password For Login";
-            subtitle.textContent = "Create a password to secure your data.";
-            btn.textContent = "Set Password";
-        } else {
-            authNeedsSetup = false;
-            title.textContent = "Login";
-            subtitle.textContent = "Enter your password to unlock.";
-            btn.textContent = "Unlock";
-        }
+        // Auto-prompt Windows Hello directly in front of the app
+        setTimeout(() => unlockWithWindowsHello(), 150);
     } catch (e) {
         console.error("Auth status error", e);
     }

@@ -4454,31 +4454,10 @@ function ensureTaxDocsModalDom() {
         <div class="bg-gray-800 border border-gray-700 rounded-xl shadow-2xl max-w-2xl w-full flex flex-col overflow-hidden" style="max-height: 85vh;">
             <div class="flex items-center justify-between px-5 py-3.5 border-b border-gray-700/80 shrink-0">
                 <div>
-                    <div class="flex items-center gap-2">
-                        <h3 class="text-base font-semibold text-white">Tax Documents Vault</h3>
-                        <span id="bb-tax-vault-lock-pill" class="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full border border-amber-400/35 bg-amber-400/10 text-amber-300">Locked</span>
-                    </div>
-                    <p class="text-[11px] text-gray-400 mt-0.5">Protected by Windows Hello / Windows Password</p>
+                    <h3 class="text-base font-semibold text-white">Tax Documents Vault</h3>
+                    <p class="text-[11px] text-gray-400 mt-0.5">Point to your local tax folder & place W-2s, 1099s, and 5498s by year</p>
                 </div>
-                <div class="flex items-center gap-1.5">
-                    <button type="button" id="bb-tax-vault-lock-btn" onclick="taxDocsLockVault()" class="hidden px-2.5 py-1 rounded text-[11px] font-semibold bg-gray-800 hover:bg-gray-700 text-amber-300 border border-amber-500/30 transition" title="Lock Tax Vault now">Lock Vault</button>
-                    <button type="button" onclick="closeTaxDocsModal()" class="text-gray-400 hover:text-white px-2 py-1 rounded hover:bg-gray-700/60 text-sm" title="Close (Esc)">✕</button>
-                </div>
-            </div>
-
-            <!-- Locked Gate View -->
-            <div id="bb-tax-docs-locked-view" class="hidden p-8 flex flex-col items-center justify-center text-center space-y-4">
-                <div class="w-12 h-12 rounded-full bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-300">
-                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path></svg>
-                </div>
-                <div class="space-y-1 max-w-sm">
-                    <h4 class="text-sm font-semibold text-white">Windows Verification Required</h4>
-                    <p class="text-xs text-gray-400">Verify with your Windows Hello PIN, fingerprint, face, or Windows password to access your Tax Documents Vault.</p>
-                </div>
-                <p id="bb-tax-docs-lock-err" class="hidden text-xs text-rose-400 max-w-sm"></p>
-                <button type="button" onclick="taxDocsUnlockVault()" class="px-4 py-2 rounded-lg text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white transition shadow-lg">
-                    Unlock with Windows Hello / Password
-                </button>
+                <button type="button" onclick="closeTaxDocsModal()" class="text-gray-400 hover:text-white px-2 py-1 rounded hover:bg-gray-700/60 text-sm" title="Close (Esc)">✕</button>
             </div>
 
             <div id="bb-tax-docs-unlocked-view" class="p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
@@ -4533,11 +4512,7 @@ function ensureTaxDocsModalDom() {
                 </div>
             </div>
 
-            <div class="px-5 py-2.5 border-t border-gray-700/80 bg-gray-900/40 flex flex-wrap items-center justify-between gap-2 shrink-0">
-                <label class="flex items-center gap-2 text-[11px] text-gray-300 cursor-pointer select-none">
-                    <input type="checkbox" id="bb-tax-require-winauth" checked onchange="taxDocsToggleWindowsAuth(this.checked)" class="rounded border-gray-600 bg-gray-900 text-amber-500">
-                    <span>Require Windows Hello / Password to open vault</span>
-                </label>
+            <div class="px-5 py-2.5 border-t border-gray-700/80 bg-gray-900/40 flex justify-end shrink-0">
                 <button type="button" onclick="closeTaxDocsModal()" class="px-3.5 py-1.5 rounded text-xs font-medium text-gray-300 hover:text-white bg-gray-700/70 hover:bg-gray-700 transition">Close</button>
             </div>
         </div>
@@ -4569,31 +4544,7 @@ function renderTaxDocsExpectedChecklist(year) {
 }
 
 function renderTaxDocsModalInfo(info) {
-    const lockedView = document.getElementById('bb-tax-docs-locked-view');
-    const unlockedView = document.getElementById('bb-tax-docs-unlocked-view');
-    const lockPill = document.getElementById('bb-tax-vault-lock-pill');
-    const lockBtn = document.getElementById('bb-tax-vault-lock-btn');
-    const reqChk = document.getElementById('bb-tax-require-winauth');
     const cloudWarn = document.getElementById('bb-tax-docs-cloud-warn');
-
-    const isLocked = Boolean(info && info.locked);
-    const reqAuth = info && typeof info.requireWindowsAuth === 'boolean' ? info.requireWindowsAuth : true;
-    if (reqChk) reqChk.checked = reqAuth;
-    if (lockedView) lockedView.classList.toggle('hidden', !isLocked);
-    if (unlockedView) unlockedView.classList.toggle('hidden', isLocked);
-    if (lockBtn) lockBtn.classList.toggle('hidden', isLocked || !reqAuth);
-    if (lockPill) {
-        if (isLocked) {
-            lockPill.textContent = 'Locked';
-            lockPill.className = 'text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full border border-amber-400/35 bg-amber-400/10 text-amber-300';
-        } else if (reqAuth) {
-            lockPill.textContent = 'Unlocked';
-            lockPill.className = 'text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full border border-emerald-400/35 bg-emerald-400/10 text-emerald-300';
-        } else {
-            lockPill.textContent = 'Open';
-            lockPill.className = 'text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full border border-gray-600 bg-gray-800 text-gray-300';
-        }
-    }
     if (cloudWarn) {
         if (info && info.cloudWarning) {
             cloudWarn.textContent = `Heads up: ${info.cloudWarning}`;
@@ -4614,7 +4565,6 @@ function renderTaxDocsModalInfo(info) {
     const hasDir = Boolean(info && info.dir);
     if (dirLabel) dirLabel.textContent = hasDir ? info.dir : 'No directory selected — click Choose Folder to link one';
     if (settingsDir) settingsDir.textContent = hasDir ? info.dir : 'Not configured yet — click Choose Folder';
-    if (isLocked) return;
     if (openBtn) openBtn.disabled = !hasDir;
     if (addBtn) addBtn.disabled = !hasDir;
     if (dropzone) dropzone.classList.toggle('hidden', !hasDir);
@@ -4670,52 +4620,7 @@ window.openTaxDocsModal = async function (yearOverride) {
         sel.value = activeYr;
     }
     ov.classList.remove('hidden');
-    const info = await refreshTaxDocsModal();
-    if (info && info.locked) {
-        taxDocsUnlockVault();
-    }
-};
-
-window.taxDocsUnlockVault = async function () {
-    if (!window.__TAURI__ || !window.__TAURI__.core) return;
-    const errEl = document.getElementById('bb-tax-docs-lock-err');
-    if (errEl) errEl.classList.add('hidden');
-    try {
-        const yearParam = taxDocsActiveYear === 'ALL' ? null : taxDocsActiveYear;
-        const info = await window.__TAURI__.core.invoke('tax_docs_unlock_with_windows_auth', { year: yearParam });
-        renderTaxDocsModalInfo(info);
-    } catch (e) {
-        if (errEl) {
-            errEl.textContent = String(e);
-            errEl.classList.remove('hidden');
-        }
-    }
-};
-
-window.taxDocsLockVault = async function () {
-    if (!window.__TAURI__ || !window.__TAURI__.core) return;
-    try {
-        const yearParam = taxDocsActiveYear === 'ALL' ? null : taxDocsActiveYear;
-        const info = await window.__TAURI__.core.invoke('tax_docs_lock', { year: yearParam });
-        renderTaxDocsModalInfo(info);
-        if (typeof showToast === 'function') showToast('Tax Documents Vault locked', 'success');
-    } catch (_) {}
-};
-
-window.taxDocsToggleWindowsAuth = async function (enabled) {
-    if (!window.__TAURI__ || !window.__TAURI__.core) return;
-    try {
-        const yearParam = taxDocsActiveYear === 'ALL' ? null : taxDocsActiveYear;
-        const info = await window.__TAURI__.core.invoke('tax_docs_set_windows_auth', { enabled: Boolean(enabled), year: yearParam });
-        renderTaxDocsModalInfo(info);
-        if (typeof showToast === 'function') {
-            showToast(enabled ? 'Windows Hello / Password lock enabled for Tax Vault' : 'Tax Vault lock disabled', 'success');
-        }
-    } catch (e) {
-        const reqChk = document.getElementById('bb-tax-require-winauth');
-        if (reqChk) reqChk.checked = !enabled;
-        if (typeof showToast === 'function') showToast(String(e), 'error');
-    }
+    await refreshTaxDocsModal();
 };
 
 window.closeTaxDocsModal = function () {
