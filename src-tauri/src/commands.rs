@@ -732,10 +732,14 @@ pub async fn drive_restore_backup(
 }
 
 #[tauri::command]
-pub async fn import_legacy_folder(state: State<'_, AppState>) -> Result<Value, String> {
+pub async fn import_legacy_folder(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
     let storage = state.storage.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let Some(dir) = rfd::FileDialog::new()
+            .set_parent(&window)
             .set_title("Select Legacy BetterBudget 'data' Folder")
             .pick_folder()
         else {
@@ -777,10 +781,12 @@ pub fn phone_drop_status(drop_state: State<'_, PhoneDropState>) -> PhoneDropInfo
 
 #[tauri::command]
 pub async fn phone_drop_choose_folder(
+    window: tauri::WebviewWindow,
     drop_state: State<'_, PhoneDropState>,
 ) -> Result<PhoneDropInfo, String> {
     let picked = tauri::async_runtime::spawn_blocking(move || {
         rfd::FileDialog::new()
+            .set_parent(&window)
             .set_title("Choose Photo Drop Save Folder")
             .pick_folder()
     })
@@ -1500,11 +1506,13 @@ pub fn tax_docs_get_info(state: State<'_, AppState>, year: Option<String>) -> Va
 
 #[tauri::command]
 pub async fn tax_docs_choose_folder(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     year: Option<String>,
 ) -> Result<Value, String> {
     let picked = tauri::async_runtime::spawn_blocking(move || {
         rfd::FileDialog::new()
+            .set_parent(&window)
             .set_title("Choose Tax Documents Directory")
             .pick_folder()
     })
@@ -1539,6 +1547,7 @@ pub fn tax_docs_open_folder(
 
 #[tauri::command]
 pub async fn tax_docs_add_files(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     year: String,
 ) -> Result<Value, String> {
@@ -1549,6 +1558,7 @@ pub async fn tax_docs_add_files(
     let clean_yr = sanitize_tax_year(&year);
     let picked = tauri::async_runtime::spawn_blocking(move || {
         rfd::FileDialog::new()
+            .set_parent(&window)
             .set_title("Select Tax Documents to Place in Vault")
             .add_filter(
                 "Tax Documents",
