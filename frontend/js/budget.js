@@ -964,6 +964,90 @@ function updateCreditColumnSubtotals() {
     }
 }
 
+let activePointerDrag = null;
+
+function startCardPointerDrag(e, kind, id) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const cardAttr = kind === 'account' ? 'data-acc-card-id' : 'data-cc-card-id';
+    const colAttr = kind === 'account' ? 'data-account-col-tag' : 'data-credit-col-tag';
+    const sourceCard = document.querySelector(`[${cardAttr}="${id}"]`);
+    if (!sourceCard) return;
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const rect = sourceCard.getBoundingClientRect();
+    let ghost = null;
+    let started = false;
+    let lastColEl = null;
+
+    const onMove = (ev) => {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (!started && Math.hypot(dx, dy) < 5) return;
+        if (!started) {
+            started = true;
+            sourceCard.classList.add('opacity-40');
+            document.body.style.cursor = 'grabbing';
+            document.body.style.userSelect = 'none';
+            ghost = sourceCard.cloneNode(true);
+            ghost.style.position = 'fixed';
+            ghost.style.left = `${rect.left}px`;
+            ghost.style.top = `${rect.top}px`;
+            ghost.style.width = `${rect.width}px`;
+            ghost.style.zIndex = '9999';
+            ghost.style.pointerEvents = 'none';
+            ghost.style.opacity = '0.9';
+            ghost.style.boxShadow = '0 14px 36px rgba(0,0,0,0.45)';
+            ghost.style.transform = 'scale(1.02)';
+            document.body.appendChild(ghost);
+        }
+        if (ghost) {
+            ghost.style.left = `${rect.left + dx}px`;
+            ghost.style.top = `${rect.top + dy}px`;
+        }
+        const hit = document.elementFromPoint(ev.clientX, ev.clientY);
+        const colEl = hit ? hit.closest(`[${colAttr}]`) : null;
+        if (lastColEl && lastColEl !== colEl) lastColEl.classList.remove('bb-drag-over');
+        if (colEl) colEl.classList.add('bb-drag-over');
+        lastColEl = colEl;
+    };
+
+    const onUp = (ev) => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        if (ghost) ghost.remove();
+        sourceCard.classList.remove('opacity-40');
+        document.body.style.cursor = '';
+        document.body.style.userSelect = '';
+        if (lastColEl) lastColEl.classList.remove('bb-drag-over');
+        activePointerDrag = null;
+
+        if (!started) return;
+        const hit = document.elementFromPoint(ev.clientX, ev.clientY);
+        if (!hit) return;
+        const targetCard = hit.closest(`[${cardAttr}]`);
+        const targetCol = hit.closest(`[${colAttr}]`);
+        const targetId = targetCard ? targetCard.getAttribute(cardAttr) : null;
+        const targetTag = targetCol ? targetCol.getAttribute(colAttr) : null;
+        if (!targetCol && !targetCard) return;
+
+        if (kind === 'account') {
+            draggedAccountId = id;
+            handleAccountDropOnColumn(targetTag, targetId);
+        } else {
+            draggedCreditId = id;
+            handleCreditDropOnColumn(targetTag, targetId);
+        }
+    };
+
+    activePointerDrag = { kind, id };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+}
+
 let draggedCreditId = null;
 
 function handleCreditDropOnColumn(targetTag, targetId) {
@@ -1025,18 +1109,7 @@ function renderCreditCards() {
         colEl.className = 'bb-account-col flex flex-col gap-2 min-w-0 rounded-lg transition';
         colEl.dataset.creditCol = col.key;
         if (col.tagValue) {
-            colEl.addEventListener('dragover', (e) => {
-                if (!draggedCreditId) return;
-                e.preventDefault();
-                colEl.classList.add('bb-drag-over');
-            });
-            colEl.addEventListener('dragleave', () => colEl.classList.remove('bb-drag-over'));
-            colEl.addEventListener('drop', (e) => {
-                if (!draggedCreditId) return;
-                e.preventDefault();
-                colEl.classList.remove('bb-drag-over');
-                handleCreditDropOnColumn(col.tagValue, null);
-            });
+            colEl.setAttribute('data-credit-col-tag', col.tagValue);
         }
 
         const addBtnHtml = col.tagValue
@@ -1092,34 +1165,12 @@ function renderCreditCards() {
 
                 const row = document.createElement('div');
                 row.className = 'bg-gray-900/40 p-2.5 rounded-lg border border-gray-700/50 flex flex-col space-y-2 group min-w-0';
-                row.draggable = true;
-                row.addEventListener('dragstart', (e) => {
-                    if (['INPUT', 'SELECT', 'BUTTON'].includes(e.target.tagName)) { e.preventDefault(); return; }
-                    draggedCreditId = cc.id;
-                    e.dataTransfer.effectAllowed = 'move';
-                    row.classList.add('opacity-50');
-                });
-                row.addEventListener('dragend', () => {
-                    draggedCreditId = null;
-                    row.classList.remove('opacity-50');
-                    document.querySelectorAll('.bb-drag-over').forEach(el => el.classList.remove('bb-drag-over'));
-                });
-                row.addEventListener('dragover', (e) => {
-                    if (!draggedCreditId || draggedCreditId === cc.id) return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                });
-                row.addEventListener('drop', (e) => {
-                    if (!draggedCreditId || draggedCreditId === cc.id) return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    handleCreditDropOnColumn(col.tagValue || cc.tag, cc.id);
-                });
+                row.setAttribute('data-cc-card-id', cc.id);
 
                 row.innerHTML = `
                     <div class="flex items-center justify-between gap-2 w-full min-w-0">
                         <div class="flex items-center space-x-1 flex-1 min-w-0">
-                            <span class="text-gray-600 group-hover:text-gray-400 cursor-grab select-none text-[11px] leading-none pr-0.5" title="Drag to reorder or move column">⋮⋮</span>
+                            <span onpointerdown="startCardPointerDrag(event, 'credit', '${cc.id}')" class="text-gray-500 hover:text-brand-300 cursor-grab active:cursor-grabbing select-none text-xs leading-none px-1 py-0.5 rounded hover:bg-gray-800/70" title="Drag to reorder or move column">⋮⋮</span>
                             <button onclick="deleteCreditCard('${cc.id}')" class="delete-action-btn text-gray-600 hover:text-rose-400 opacity-75 lg:opacity-0 group-hover:opacity-100 transition px-0.5 flex-shrink-0" title="Delete">
                                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                             </button>
@@ -2707,18 +2758,7 @@ function renderAccounts() {
         colEl.className = 'bb-account-col flex flex-col gap-2 min-w-0 rounded-lg transition';
         colEl.dataset.accountCol = col.key;
         if (col.tagValue) {
-            colEl.addEventListener('dragover', (e) => {
-                if (!draggedAccountId) return;
-                e.preventDefault();
-                colEl.classList.add('bb-drag-over');
-            });
-            colEl.addEventListener('dragleave', () => colEl.classList.remove('bb-drag-over'));
-            colEl.addEventListener('drop', (e) => {
-                if (!draggedAccountId) return;
-                e.preventDefault();
-                colEl.classList.remove('bb-drag-over');
-                handleAccountDropOnColumn(col.tagValue, null);
-            });
+            colEl.setAttribute('data-account-col-tag', col.tagValue);
         }
 
         const addBtnHtml = col.tagValue
@@ -2793,34 +2833,12 @@ function renderAccounts() {
 
                 const row = document.createElement('div');
                 row.className = 'bg-gray-900/40 p-2.5 rounded-lg border border-gray-700/50 flex flex-col space-y-2 group min-w-0';
-                row.draggable = true;
-                row.addEventListener('dragstart', (e) => {
-                    if (['INPUT', 'SELECT', 'BUTTON'].includes(e.target.tagName)) { e.preventDefault(); return; }
-                    draggedAccountId = acc.id;
-                    e.dataTransfer.effectAllowed = 'move';
-                    row.classList.add('opacity-50');
-                });
-                row.addEventListener('dragend', () => {
-                    draggedAccountId = null;
-                    row.classList.remove('opacity-50');
-                    document.querySelectorAll('.bb-drag-over').forEach(el => el.classList.remove('bb-drag-over'));
-                });
-                row.addEventListener('dragover', (e) => {
-                    if (!draggedAccountId || draggedAccountId === acc.id) return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                });
-                row.addEventListener('drop', (e) => {
-                    if (!draggedAccountId || draggedAccountId === acc.id) return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    handleAccountDropOnColumn(col.tagValue || acc.tag, acc.id);
-                });
+                row.setAttribute('data-acc-card-id', acc.id);
 
                 row.innerHTML = `
                     <div class="flex items-center justify-between gap-2 w-full min-w-0">
                         <div class="flex items-center space-x-1 min-w-0 flex-1">
-                            <span class="text-gray-600 group-hover:text-gray-400 cursor-grab select-none text-[11px] leading-none pr-0.5" title="Drag to reorder or move column">⋮⋮</span>
+                            <span onpointerdown="startCardPointerDrag(event, 'account', '${acc.id}')" class="text-gray-500 hover:text-brand-300 cursor-grab active:cursor-grabbing select-none text-xs leading-none px-1 py-0.5 rounded hover:bg-gray-800/70" title="Drag to reorder or move column">⋮⋮</span>
                             <button onclick="deleteAccount('${acc.id}')" class="delete-action-btn text-gray-600 hover:text-red-400 opacity-75 lg:opacity-0 group-hover:opacity-100 transition px-0.5 flex-shrink-0" title="Delete account">
                                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                             </button>
