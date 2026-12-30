@@ -1552,13 +1552,27 @@ fn detect_cloud_sync_warning(dir: &str) -> Option<String> {
 }
 
 #[cfg(target_os = "windows")]
-fn prompt_windows_hello_or_password(reason: &str) -> Result<bool, String> {
-    use windows::core::HSTRING;
+fn prompt_windows_hello_or_password(hwnd_raw: isize, reason: &str) -> Result<bool, String> {
+    use windows::core::{factory, HSTRING};
+    use windows::Foundation::IAsyncOperation;
     use windows::Security::Credentials::UI::{UserConsentVerificationResult, UserConsentVerifier};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::WinRT::IUserConsentVerifierInterop;
 
     let msg = HSTRING::from(reason);
-    let op = UserConsentVerifier::RequestVerificationAsync(&msg)
-        .map_err(|e| format!("Windows Security prompt unavailable: {e}"))?;
+    let op: IAsyncOperation<UserConsentVerificationResult> = if hwnd_raw != 0 {
+        let interop: IUserConsentVerifierInterop = factory::<UserConsentVerifier, IUserConsentVerifierInterop>()
+            .map_err(|e| format!("Windows Security interop unavailable: {e}"))?;
+        unsafe {
+            interop
+                .RequestVerificationForWindowAsync(HWND(hwnd_raw as *mut std::ffi::c_void), &msg)
+                .map_err(|e| format!("Windows Security prompt unavailable: {e}"))?
+        }
+    } else {
+        UserConsentVerifier::RequestVerificationAsync(&msg)
+            .map_err(|e| format!("Windows Security prompt unavailable: {e}"))?
+    };
+
     let res = op
         .get()
         .map_err(|e| format!("Windows Security verification failed: {e}"))?;
@@ -1578,7 +1592,7 @@ fn prompt_windows_hello_or_password(reason: &str) -> Result<bool, String> {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn prompt_windows_hello_or_password(_reason: &str) -> Result<bool, String> {
+fn prompt_windows_hello_or_password(_hwnd_raw: isize, _reason: &str) -> Result<bool, String> {
     Ok(true)
 }
 
@@ -1615,11 +1629,17 @@ pub fn tax_docs_get_info(state: State<'_, AppState>, year: Option<String>) -> Va
 
 #[tauri::command]
 pub async fn tax_docs_unlock_with_windows_auth(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     year: Option<String>,
 ) -> Result<Value, String> {
+    #[cfg(target_os = "windows")]
+    let hwnd_raw = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(target_os = "windows"))]
+    let hwnd_raw: isize = { let _ = &window; 0 };
+
     let verified = tauri::async_runtime::spawn_blocking(move || {
-        prompt_windows_hello_or_password("Unlock BetterBudget Tax Documents Vault")
+        prompt_windows_hello_or_password(hwnd_raw, "Unlock BetterBudget Tax Documents Vault")
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -1639,13 +1659,22 @@ pub fn tax_docs_lock(state: State<'_, AppState>, year: Option<String>) -> Value 
 
 #[tauri::command]
 pub async fn tax_docs_set_windows_auth(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     enabled: bool,
     year: Option<String>,
 ) -> Result<Value, String> {
     if !enabled && read_tax_vault_require_win_auth(&state.storage.data_dir) {
+        #[cfg(target_os = "windows")]
+        let hwnd_raw = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+        #[cfg(not(target_os = "windows"))]
+        let hwnd_raw: isize = { let _ = &window; 0 };
+
         let verified = tauri::async_runtime::spawn_blocking(move || {
-            prompt_windows_hello_or_password("Verify your identity to disable Tax Vault lock")
+            prompt_windows_hello_or_password(
+                hwnd_raw,
+                "Verify your identity to disable Tax Vault lock",
+            )
         })
         .await
         .map_err(|e| e.to_string())??;

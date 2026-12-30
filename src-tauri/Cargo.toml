@@ -1,6 +1,6 @@
 [package]
 name = "betterbudget-tauri"
-version = "0.11.0"
+version = "0.11.1"
 edition = "2021"
 description = "BetterBudget native Tauri v2 desktop application"
 
@@ -37,7 +37,7 @@ pdf-extract = "0.7"
 regex = "1"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.58", features = ["Security_Credentials_UI", "Foundation", "Win32_Foundation", "Win32_Security_Credentials"] }
+windows = { version = "0.58", features = ["Security_Credentials_UI", "Foundation", "Win32_Foundation", "Win32_Security_Credentials", "Win32_System_WinRT"] }
 
 [profile.release]
 opt-level = 3
