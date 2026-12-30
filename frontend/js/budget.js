@@ -932,8 +932,10 @@ function updateCreditColumnSubtotals() {
             totalCardBal += Math.max(0, bal);
             totalCardLim += lim;
         }
+        const wrapEl = document.getElementById(`cc-util-wrap-${cc.id}`);
         const barEl = document.getElementById(`cc-util-bar-${cc.id}`);
         const lblEl = document.getElementById(`cc-util-lbl-${cc.id}`);
+        if (wrapEl) wrapEl.classList.toggle('hidden', lim <= 0 || key === 'loans');
         if (barEl && lblEl && lim > 0) {
             const pct = Math.max(0, (bal / lim) * 100);
             barEl.style.width = `${Math.min(100, pct).toFixed(1)}%`;
@@ -1076,8 +1078,8 @@ function renderCreditCards() {
                     </select>
                 `;
 
-                const utilHtml = (!isLoan && lim > 0) ? `
-                    <div class="space-y-1 pt-0.5">
+                const utilHtml = !isLoan ? `
+                    <div id="cc-util-wrap-${cc.id}" class="${lim > 0 ? '' : 'hidden '}space-y-1 pt-0.5">
                         <div class="flex items-center justify-between text-[10px] text-gray-400">
                             <span>Utilization</span>
                             <span id="cc-util-lbl-${cc.id}" class="font-mono font-semibold text-gray-300">${utilPct.toFixed(1)}% of $${lim.toLocaleString('en-US', { maximumFractionDigits: 0 })}</span>
@@ -1215,12 +1217,9 @@ function updateCreditCardBalance(id, val) {
 function updateCreditCardField(id, field, val) {
     const cc = creditCardsData.find(c => c.id === id);
     if (cc) {
-        const hadLimit = Number(cc.creditLimit || 0) > 0;
         cc[field] = parseFloat(val) || 0;
         if (field === 'creditLimit') {
-            const hasLimitNow = Number(cc.creditLimit || 0) > 0;
-            if (hadLimit !== hasLimitNow) renderCreditCards();
-            else updateCreditColumnSubtotals();
+            updateCreditColumnSubtotals();
         }
         if (typeof renderDebtPayoffPlanner === 'function') renderDebtPayoffPlanner();
         if (typeof scheduleBackgroundSync === 'function') scheduleBackgroundSync();
