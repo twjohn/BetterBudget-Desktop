@@ -2415,11 +2415,19 @@ function renderAccounts() {
     const savedScroll = captureScrollState();
     container.innerHTML = '';
 
+    const taxDocCount = accountsData.filter(a => a.expectTaxDoc).length;
+    const taxBadge = document.getElementById('accounts-tax-doc-badge');
+    if (taxBadge) {
+        taxBadge.classList.toggle('hidden', taxDocCount === 0);
+        taxBadge.textContent = `Tax Docs: ${taxDocCount}`;
+    }
+
     const filtered = accountsData.filter(a => {
         if (!accountSearchQuery) return true;
         const nameMatch = String(a.name || '').toLowerCase().includes(accountSearchQuery);
         const tagMatch = String(a.tag || '').toLowerCase().includes(accountSearchQuery);
-        return nameMatch || tagMatch;
+        const taxMatch = a.expectTaxDoc && (`tax doc ${a.taxDocYear || ''}`.toLowerCase().includes(accountSearchQuery));
+        return nameMatch || tagMatch || taxMatch;
     });
 
     const grouped = { checking: [], savings: [], retirement: [], untagged: [] };
@@ -2503,6 +2511,24 @@ function renderAccounts() {
                     </select>
                 `;
 
+                const defaultTaxYear = (typeof ACTIVE_TAX_YEAR !== 'undefined' && ACTIVE_TAX_YEAR) ? String(ACTIVE_TAX_YEAR) : String(new Date().getFullYear());
+                const curTaxYear = acc.taxDocYear ? String(acc.taxDocYear) : defaultTaxYear;
+                const baseYr = parseInt(defaultTaxYear, 10) || new Date().getFullYear();
+                const taxYears = Array.from(new Set([baseYr - 2, baseYr - 1, baseYr, baseYr + 1, baseYr + 2, parseInt(curTaxYear, 10) || baseYr].map(String))).sort();
+                const taxDocHtml = acc.expectTaxDoc
+                    ? `<div class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 border border-amber-400/35 bg-amber-400/10 text-amber-300 text-[10px] font-semibold">
+                            <span title="Expecting tax document">Tax Doc</span>
+                            <select onchange="updateAccountTaxDocYear('${acc.id}', this.value)"
+                                class="bb-acc-tag-select text-[10px] font-mono font-bold text-amber-200 rounded px-1 py-0 border border-amber-400/30 cursor-pointer outline-none"
+                                title="Tax document year">
+                                ${taxYears.map(yr => `<option value="${yr}" ${yr === curTaxYear ? 'selected' : ''}>${yr}</option>`).join('')}
+                            </select>
+                            <button type="button" onclick="toggleAccountTaxDoc('${acc.id}')" class="text-amber-300/70 hover:text-white leading-none px-0.5" title="Remove tax doc tag">×</button>
+                       </div>`
+                    : `<button type="button" onclick="toggleAccountTaxDoc('${acc.id}')"
+                            class="text-[10px] font-medium text-gray-500 hover:text-amber-300 border border-dashed border-gray-700 hover:border-amber-400/40 rounded px-1.5 py-0.5 transition"
+                            title="Tag this account as expecting a tax document (1099, 5498, etc.)">+ Tax Doc</button>`;
+
                 const row = document.createElement('div');
                 row.className = 'bg-gray-900/40 p-2.5 rounded-lg border border-gray-700/50 flex flex-col space-y-2 group min-w-0';
                 row.innerHTML = `
@@ -2521,8 +2547,11 @@ function renderAccounts() {
                         </div>
                     </div>
 
-                    <div class="flex items-center justify-between gap-2 text-[10px] text-gray-400">
-                        ${tagSelectHtml}
+                    <div class="flex flex-wrap items-center justify-between gap-1.5 text-[10px] text-gray-400">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            ${tagSelectHtml}
+                            ${taxDocHtml}
+                        </div>
                         <span class="text-gray-400 font-mono truncate">${dateStr}</span>
                     </div>
 
@@ -2577,6 +2606,39 @@ function updateAccountTag(id, tag) {
         acc.tag = tag;
         renderAccounts();
         if (typeof scheduleBackgroundSync === 'function') scheduleBackgroundSync();
+    }
+}
+
+function toggleAccountTaxDoc(id) {
+    const acc = accountsData.find(a => a.id === id);
+    if (!acc) return;
+    acc.expectTaxDoc = !acc.expectTaxDoc;
+    if (acc.expectTaxDoc && !acc.taxDocYear) {
+        acc.taxDocYear = (typeof ACTIVE_TAX_YEAR !== 'undefined' && ACTIVE_TAX_YEAR) ? String(ACTIVE_TAX_YEAR) : String(new Date().getFullYear());
+    }
+    renderAccounts();
+    if (typeof scheduleBackgroundSync === 'function') scheduleBackgroundSync();
+}
+
+function updateAccountTaxDocYear(id, year) {
+    const acc = accountsData.find(a => a.id === id);
+    if (!acc) return;
+    acc.expectTaxDoc = true;
+    acc.taxDocYear = String(year || '');
+    renderAccounts();
+    if (typeof scheduleBackgroundSync === 'function') scheduleBackgroundSync();
+}
+
+function toggleAccountTaxDocFilter() {
+    const input = document.getElementById('account-search');
+    if (!input) return;
+    if (accountSearchQuery === 'tax doc') {
+        input.value = '';
+        handleAccountSearch('');
+    } else {
+        window.openSection('content-accounts', 'icon-accounts');
+        input.value = 'tax doc';
+        handleAccountSearch('tax doc');
     }
 }
 

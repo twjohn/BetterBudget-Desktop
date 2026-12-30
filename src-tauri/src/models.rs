@@ -320,6 +320,10 @@ pub struct AccountItem {
     #[serde(default, deserialize_with = "de_string_or_empty")]
     pub tag: String,
     #[serde(default)]
+    pub expect_tax_doc: bool,
+    #[serde(default, deserialize_with = "de_string_or_empty")]
+    pub tax_doc_year: String,
+    #[serde(default)]
     pub history: Vec<AccountHistory>,
 }
 
