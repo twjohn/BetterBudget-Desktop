@@ -301,6 +301,9 @@ fn main() {
             commands::tax_docs_upload_bytes,
             commands::tax_docs_open_file,
             commands::tax_docs_delete_file,
+            commands::tax_docs_unlock_with_windows_auth,
+            commands::tax_docs_lock,
+            commands::tax_docs_set_windows_auth,
         ])
         .run(tauri::generate_context!())
         .expect("error while running BetterBudget Tauri desktop app");
