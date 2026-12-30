@@ -724,9 +724,12 @@
 
                                     <!-- Unified Full-Width Quick Calculations Banner -->
                                     <div class="mt-4 pt-3 border-t border-gray-700 bg-gray-900/50 p-3 rounded-xl border border-gray-700/60">
-                                        <div class="text-xs font-bold text-gray-300 uppercase tracking-wider mb-2 pb-1 border-b border-gray-700/60 flex items-center justify-between gap-2">
+                                        <div class="text-xs font-bold text-gray-300 uppercase tracking-wider mb-2 pb-1 border-b border-gray-700/60 flex flex-wrap items-center justify-between gap-2">
                                             <span>Quick Calculations & Projections Summary</span>
-                                            <button type="button" onclick="openAnnualSummaryModal()" class="text-[10px] font-semibold normal-case tracking-normal text-brand-300 hover:text-white bg-brand-600/20 hover:bg-brand-600 px-2.5 py-0.5 rounded border border-brand-500/30 transition whitespace-nowrap">Annual Tax-Year Summary</button>
+                                            <div class="flex items-center gap-1.5">
+                                                <button type="button" onclick="openTaxDocsModal()" class="text-[10px] font-semibold normal-case tracking-normal text-amber-300 hover:text-white bg-amber-500/15 hover:bg-amber-600/40 px-2.5 py-0.5 rounded border border-amber-500/30 transition whitespace-nowrap" title="Open your local Tax Documents directory and place tax forms by year">Tax Docs Vault</button>
+                                                <button type="button" onclick="openAnnualSummaryModal()" class="text-[10px] font-semibold normal-case tracking-normal text-brand-300 hover:text-white bg-brand-600/20 hover:bg-brand-600 px-2.5 py-0.5 rounded border border-brand-500/30 transition whitespace-nowrap">Annual Tax-Year Summary</button>
+                                            </div>
                                         </div>
                                         <div class="bb-quick-calc-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2">
                                             <div class="bg-gray-800/80 p-2 rounded border border-gray-700/50 flex flex-col min-w-0">
@@ -993,6 +996,7 @@
                                             </h2>
                                             <span id="card-total-accounts" class="text-xs font-mono font-bold text-purple-400 bg-purple-400/10 px-2 py-0.5 rounded border border-purple-400/20 w-fit inline-block">$0.00</span>
                                             <button type="button" id="accounts-tax-doc-badge" onclick="toggleAccountTaxDocFilter()" class="hidden text-[11px] font-mono font-semibold text-amber-300 bg-amber-400/10 hover:bg-amber-400/20 px-2 py-0.5 rounded border border-amber-400/25 transition cursor-pointer w-fit" title="Click to filter accounts expecting a tax document"></button>
+                                            <button type="button" onclick="openTaxDocsModal()" class="text-[11px] font-semibold text-amber-300/90 hover:text-white bg-amber-500/10 hover:bg-amber-600/30 px-2 py-0.5 rounded border border-amber-500/25 transition cursor-pointer w-fit" title="Open Tax Documents directory and place documents">Tax Vault</button>
                                         </div>
                                     </div>
                                     <!-- Search Bar Row -->
@@ -1147,7 +1151,7 @@
                                 <div id="bb-update-status-box" class="mb-5 flex flex-wrap items-center justify-between gap-3 text-[11px] bg-gray-900/70 border border-gray-700/70 rounded-lg px-3.5 py-2.5">
                                     <div class="flex flex-wrap items-center gap-2.5 min-w-0">
                                         <span id="bb-update-status-dot" class="w-2 h-2 rounded-full bg-gray-500 shrink-0"></span>
-                                        <span id="bb-app-version-label" class="text-[11px] font-mono font-bold text-brand-300 bg-brand-500/10 border border-brand-500/25 px-1.5 py-0.5 rounded shrink-0">v0.9.5</span>
+                                        <span id="bb-app-version-label" class="text-[11px] font-mono font-bold text-brand-300 bg-brand-500/10 border border-brand-500/25 px-1.5 py-0.5 rounded shrink-0">v0.10.0</span>
                                         <span id="bb-update-status-text" class="font-mono text-gray-300 truncate">Checking update status...</span>
                                         <span id="bb-update-checked-at" class="text-[10px] font-mono text-gray-500 shrink-0"></span>
                                     </div>
@@ -1213,6 +1217,31 @@
                                                     Change Folder
                                                 </button>
                                                 <button onclick="pdOpenFolder()" class="bg-gray-900 hover:bg-gray-700 text-gray-300 border border-gray-700 text-xs font-semibold py-1.5 px-3 rounded transition">
+                                                    Open Folder
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        <!-- Tax Documents Directory Settings -->
+                                        <div class="bg-gray-800/50 p-4 rounded-lg border border-gray-700 space-y-3">
+                                            <h3 class="text-sm font-bold text-amber-400 uppercase tracking-wider border-b border-gray-700/50 pb-1.5">Tax Documents Vault</h3>
+                                            <div>
+                                                <label class="text-[10px] text-gray-400 font-semibold uppercase tracking-wider block mb-1">Tax Documents Folder</label>
+                                                <div id="settings-tax-docs-dir" class="text-[11px] font-mono text-gray-200 bg-gray-900/70 border border-gray-700/70 rounded px-2.5 py-2 truncate">
+                                                    Not configured yet
+                                                </div>
+                                            </div>
+                                            <p class="text-[11px] text-gray-400 leading-relaxed">
+                                                Point to a local folder for your W-2s, 1099s, and 5498s. Documents placed through BetterBudget are organized automatically into per-year subfolders (e.g. <span class="font-mono text-gray-300">2026/</span>) and stay 100% local.
+                                            </p>
+                                            <div class="flex flex-wrap items-center gap-2 pt-1">
+                                                <button onclick="openTaxDocsModal()" class="bg-amber-600/80 hover:bg-amber-500 text-white text-xs font-bold py-1.5 px-3 rounded transition shadow-sm">
+                                                    Manage Tax Docs
+                                                </button>
+                                                <button onclick="taxDocsChooseFolder()" class="bg-gray-900 hover:bg-gray-700 text-gray-300 border border-gray-700 text-xs font-semibold py-1.5 px-3 rounded transition">
+                                                    Choose Folder
+                                                </button>
+                                                <button onclick="taxDocsOpenFolder()" class="bg-gray-900 hover:bg-gray-700 text-gray-300 border border-gray-700 text-xs font-semibold py-1.5 px-3 rounded transition">
                                                     Open Folder
                                                 </button>
                                             </div>

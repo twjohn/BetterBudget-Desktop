@@ -1318,3 +1318,314 @@ pub async fn export_insurance_report(
     .await
     .map_err(|e| e.to_string())?
 }
+
+
+// --- TAX DOCUMENTS VAULT (LOCAL DIRECTORY + PER-YEAR FILE PLACEMENT) ---
+
+fn read_tax_docs_dir_from_settings(data_dir: &std::path::Path) -> String {
+    let path = data_dir.join("app_settings.json");
+    std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v.get("taxDocsDir").and_then(|d| d.as_str()).map(|s| s.to_string()))
+        .unwrap_or_default()
+}
+
+fn write_tax_docs_dir_to_settings(data_dir: &std::path::Path, dir: &str) -> Result<(), String> {
+    let path = data_dir.join("app_settings.json");
+    let mut obj = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    obj.insert("taxDocsDir".to_string(), Value::String(dir.to_string()));
+    let body = serde_json::to_string_pretty(&Value::Object(obj)).map_err(|e| e.to_string())?;
+    std::fs::write(&path, body).map_err(|e| format!("Failed to save tax docs directory: {e}"))
+}
+
+fn sanitize_tax_filename(raw: &str) -> String {
+    let base = std::path::Path::new(raw)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("document.pdf");
+    let cleaned: String = base
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ' | '(' | ')') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        "document.pdf".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn sanitize_tax_year(raw: &str) -> Option<String> {
+    let t = raw.trim();
+    if t.len() == 4 && t.chars().all(|c| c.is_ascii_digit()) {
+        Some(t.to_string())
+    } else {
+        None
+    }
+}
+
+fn unique_dest_path(dir: &std::path::Path, filename: &str) -> std::path::PathBuf {
+    let candidate = dir.join(filename);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let p = std::path::Path::new(filename);
+    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("document");
+    let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("");
+    for i in 1..10_000 {
+        let next_name = if ext.is_empty() {
+            format!("{stem}_{i}")
+        } else {
+            format!("{stem}_{i}.{ext}")
+        };
+        let next = dir.join(next_name);
+        if !next.exists() {
+            return next;
+        }
+    }
+    dir.join(format!("{stem}_{}", chrono::Utc::now().timestamp()))
+}
+
+fn validate_inside_tax_dir(base_dir: &str, target: &str) -> Result<std::path::PathBuf, String> {
+    if base_dir.trim().is_empty() {
+        return Err("Tax documents directory is not configured.".to_string());
+    }
+    let canon_base = std::fs::canonicalize(base_dir)
+        .map_err(|e| format!("Invalid tax documents directory: {e}"))?;
+    let canon_target =
+        std::fs::canonicalize(target).map_err(|e| format!("Document not found: {e}"))?;
+    if !canon_target.starts_with(&canon_base) {
+        return Err("Access denied: file is outside the configured Tax Documents directory.".to_string());
+    }
+    Ok(canon_target)
+}
+
+fn scan_tax_docs_dir(base_dir: &str, year_filter: Option<&str>) -> Value {
+    if base_dir.trim().is_empty() {
+        return json!({ "dir": "", "exists": false, "files": [], "years": [] });
+    }
+    let root = std::path::PathBuf::from(base_dir);
+    if !root.exists() || !root.is_dir() {
+        return json!({ "dir": base_dir, "exists": false, "files": [], "years": [] });
+    }
+
+    let filter_yr = year_filter.and_then(sanitize_tax_year);
+    let mut years_set: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut files: Vec<Value> = Vec::new();
+
+    let push_file = |fp: &std::path::Path, yr_label: &str, out: &mut Vec<Value>| {
+        if !fp.is_file() {
+            return;
+        }
+        let name = match fp.file_name().and_then(|n| n.to_str()) {
+            Some(n) if !n.starts_with('.') => n.to_string(),
+            _ => return,
+        };
+        let meta = std::fs::metadata(fp).ok();
+        let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        let modified_ms = meta
+            .as_ref()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let ext = fp
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_uppercase();
+        out.push(json!({
+            "name": name,
+            "fullPath": fp.to_string_lossy().to_string(),
+            "year": yr_label,
+            "sizeBytes": size,
+            "modifiedMs": modified_ms,
+            "ext": ext
+        }));
+    };
+
+    if let Ok(entries) = std::fs::read_dir(&root) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                if let Some(dname) = p.file_name().and_then(|n| n.to_str()) {
+                    if let Some(yr) = sanitize_tax_year(dname) {
+                        years_set.insert(yr.clone());
+                        if filter_yr.is_none() || filter_yr.as_deref() == Some(yr.as_str()) {
+                            if let Ok(sub_entries) = std::fs::read_dir(&p) {
+                                for sub in sub_entries.flatten() {
+                                    push_file(&sub.path(), &yr, &mut files);
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if p.is_file() && filter_yr.is_none() {
+                push_file(&p, "Root", &mut files);
+            }
+        }
+    }
+
+    files.sort_by(|a, b| {
+        let ma = a.get("modifiedMs").and_then(|v| v.as_u64()).unwrap_or(0);
+        let mb = b.get("modifiedMs").and_then(|v| v.as_u64()).unwrap_or(0);
+        mb.cmp(&ma)
+    });
+
+    let years: Vec<String> = years_set.into_iter().rev().collect();
+    json!({
+        "dir": base_dir,
+        "exists": true,
+        "files": files,
+        "years": years
+    })
+}
+
+#[tauri::command]
+pub fn tax_docs_get_info(state: State<'_, AppState>, year: Option<String>) -> Value {
+    let dir = read_tax_docs_dir_from_settings(&state.storage.data_dir);
+    scan_tax_docs_dir(&dir, year.as_deref())
+}
+
+#[tauri::command]
+pub async fn tax_docs_choose_folder(
+    state: State<'_, AppState>,
+    year: Option<String>,
+) -> Result<Value, String> {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        rfd::FileDialog::new()
+            .set_title("Choose Tax Documents Directory")
+            .pick_folder()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if let Some(dir) = picked {
+        let dir_str = dir.to_string_lossy().to_string();
+        write_tax_docs_dir_to_settings(&state.storage.data_dir, &dir_str)?;
+        return Ok(scan_tax_docs_dir(&dir_str, year.as_deref()));
+    }
+    let existing = read_tax_docs_dir_from_settings(&state.storage.data_dir);
+    Ok(scan_tax_docs_dir(&existing, year.as_deref()))
+}
+
+#[tauri::command]
+pub fn tax_docs_open_folder(
+    state: State<'_, AppState>,
+    year: Option<String>,
+) -> Result<(), String> {
+    let base = read_tax_docs_dir_from_settings(&state.storage.data_dir);
+    if base.trim().is_empty() {
+        return Err("No Tax Documents directory configured yet.".to_string());
+    }
+    let mut target = std::path::PathBuf::from(&base);
+    if let Some(yr) = year.as_deref().and_then(sanitize_tax_year) {
+        target = target.join(yr);
+    }
+    std::fs::create_dir_all(&target).map_err(|e| format!("Failed to create folder: {e}"))?;
+    open::that(&target).map_err(|e| format!("Failed to open folder: {e}"))
+}
+
+#[tauri::command]
+pub async fn tax_docs_add_files(
+    state: State<'_, AppState>,
+    year: String,
+) -> Result<Value, String> {
+    let base = read_tax_docs_dir_from_settings(&state.storage.data_dir);
+    if base.trim().is_empty() {
+        return Err("Choose a Tax Documents directory first.".to_string());
+    }
+    let clean_yr = sanitize_tax_year(&year);
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        rfd::FileDialog::new()
+            .set_title("Select Tax Documents to Place in Vault")
+            .add_filter(
+                "Tax Documents",
+                &["pdf", "png", "jpg", "jpeg", "webp", "csv", "xlsx", "xls", "docx", "doc", "txt"],
+            )
+            .add_filter("All Files", &["*"])
+            .pick_files()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let mut added = 0usize;
+    if let Some(paths) = picked {
+        let mut dest_dir = std::path::PathBuf::from(&base);
+        if let Some(ref yr) = clean_yr {
+            dest_dir = dest_dir.join(yr);
+        }
+        std::fs::create_dir_all(&dest_dir)
+            .map_err(|e| format!("Failed to create tax year folder: {e}"))?;
+        for src in paths {
+            let fname = sanitize_tax_filename(
+                src.file_name().and_then(|n| n.to_str()).unwrap_or("document.pdf"),
+            );
+            let dest = unique_dest_path(&dest_dir, &fname);
+            std::fs::copy(&src, &dest)
+                .map_err(|e| format!("Failed to copy {}: {e}", fname))?;
+            added += 1;
+        }
+    }
+
+    let info = scan_tax_docs_dir(&base, clean_yr.as_deref());
+    Ok(json!({ "added": added, "info": info }))
+}
+
+#[tauri::command]
+pub fn tax_docs_upload_bytes(
+    state: State<'_, AppState>,
+    year: String,
+    filename: String,
+    bytes: Vec<u8>,
+) -> Result<Value, String> {
+    let base = read_tax_docs_dir_from_settings(&state.storage.data_dir);
+    if base.trim().is_empty() {
+        return Err("Choose a Tax Documents directory first.".to_string());
+    }
+    if bytes.len() > 50 * 1024 * 1024 {
+        return Err("File exceeds 50 MB limit.".to_string());
+    }
+    let clean_yr = sanitize_tax_year(&year);
+    let mut dest_dir = std::path::PathBuf::from(&base);
+    if let Some(ref yr) = clean_yr {
+        dest_dir = dest_dir.join(yr);
+    }
+    std::fs::create_dir_all(&dest_dir)
+        .map_err(|e| format!("Failed to create tax year folder: {e}"))?;
+    let fname = sanitize_tax_filename(&filename);
+    let dest = unique_dest_path(&dest_dir, &fname);
+    std::fs::write(&dest, &bytes).map_err(|e| format!("Failed to write file: {e}"))?;
+    let info = scan_tax_docs_dir(&base, clean_yr.as_deref());
+    Ok(json!({ "savedAs": dest.file_name().and_then(|n| n.to_str()).unwrap_or(&fname), "info": info }))
+}
+
+#[tauri::command]
+pub fn tax_docs_open_file(state: State<'_, AppState>, full_path: String) -> Result<(), String> {
+    let base = read_tax_docs_dir_from_settings(&state.storage.data_dir);
+    let valid = validate_inside_tax_dir(&base, &full_path)?;
+    open::that(&valid).map_err(|e| format!("Failed to open document: {e}"))
+}
+
+#[tauri::command]
+pub fn tax_docs_delete_file(
+    state: State<'_, AppState>,
+    full_path: String,
+    year: Option<String>,
+) -> Result<Value, String> {
+    let base = read_tax_docs_dir_from_settings(&state.storage.data_dir);
+    let valid = validate_inside_tax_dir(&base, &full_path)?;
+    std::fs::remove_file(&valid).map_err(|e| format!("Failed to delete document: {e}"))?;
+    Ok(scan_tax_docs_dir(&base, year.as_deref()))
+}

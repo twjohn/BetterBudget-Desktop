@@ -294,6 +294,13 @@ fn main() {
             commands::list_local_snapshots,
             commands::restore_local_snapshot,
             commands::export_insurance_report,
+            commands::tax_docs_get_info,
+            commands::tax_docs_choose_folder,
+            commands::tax_docs_open_folder,
+            commands::tax_docs_add_files,
+            commands::tax_docs_upload_bytes,
+            commands::tax_docs_open_file,
+            commands::tax_docs_delete_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running BetterBudget Tauri desktop app");

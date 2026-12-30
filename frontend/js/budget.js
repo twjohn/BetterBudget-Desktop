@@ -4423,3 +4423,310 @@ window.submitQuickAddForm = function (e) {
         if (typeof showToast === 'function') showToast(`Added expense "${name}"`, 'success');
     }
 };
+
+
+// --- TAX DOCUMENTS VAULT MODAL & DIRECTORY MANAGEMENT ---
+let taxDocsActiveYear = '2026';
+
+function fmtTaxDocBytes(b) {
+    const n = Number(b) || 0;
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+window.refreshSettingsTaxDocsDir = async function () {
+    const el = document.getElementById('settings-tax-docs-dir');
+    if (!el || !window.__TAURI__ || !window.__TAURI__.core) return;
+    try {
+        const info = await window.__TAURI__.core.invoke('tax_docs_get_info', { year: null });
+        el.textContent = info && info.dir ? info.dir : 'Not configured yet — click Choose Folder';
+    } catch (_) {}
+};
+
+function ensureTaxDocsModalDom() {
+    let ov = document.getElementById('bb-tax-docs-overlay');
+    if (ov) return ov;
+    ov = document.createElement('div');
+    ov.id = 'bb-tax-docs-overlay';
+    ov.className = 'hidden fixed inset-0 z-[295] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4';
+    ov.innerHTML = `
+        <div class="bg-gray-800 border border-gray-700 rounded-xl shadow-2xl max-w-2xl w-full flex flex-col overflow-hidden" style="max-height: 85vh;">
+            <div class="flex items-center justify-between px-5 py-3.5 border-b border-gray-700/80 shrink-0">
+                <div>
+                    <h3 class="text-base font-semibold text-white">Tax Documents Vault</h3>
+                    <p class="text-[11px] text-gray-400 mt-0.5">Point to your local tax folder & place W-2s, 1099s, and 5498s by year</p>
+                </div>
+                <button type="button" onclick="closeTaxDocsModal()" class="text-gray-400 hover:text-white px-2 py-1 rounded hover:bg-gray-700/60 text-sm" title="Close (Esc)">✕</button>
+            </div>
+
+            <div class="p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
+                <!-- Linked Directory Bar -->
+                <div class="bg-gray-900/70 border border-gray-700/70 rounded-lg p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div class="min-w-0">
+                        <div class="text-[10px] uppercase tracking-wider text-gray-400 font-semibold">Linked Directory</div>
+                        <div id="bb-tax-docs-dir-label" class="text-xs font-mono text-gray-200 truncate mt-0.5">Not configured yet</div>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                        <button type="button" onclick="taxDocsChooseFolder()" class="px-2.5 py-1.5 rounded text-xs font-semibold bg-amber-600/80 hover:bg-amber-500 text-white transition">Choose Folder</button>
+                        <button type="button" id="bb-tax-docs-open-dir-btn" onclick="taxDocsOpenFolder(taxDocsActiveYear)" class="px-2.5 py-1.5 rounded text-xs font-semibold bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-700 transition">Open in Explorer</button>
+                    </div>
+                </div>
+
+                <!-- Year Selector & Add Documents Row -->
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                        <label class="text-[10px] uppercase tracking-wider text-gray-400 font-semibold">Tax Year:</label>
+                        <select id="bb-tax-docs-year-sel" onchange="setTaxDocsYear(this.value)" class="bg-gray-900 border border-gray-700 rounded py-1 px-2 text-xs font-mono text-amber-300 outline-none cursor-pointer">
+                            <option value="2024">2024</option>
+                            <option value="2025">2025</option>
+                            <option value="2026">2026</option>
+                            <option value="2027">2027</option>
+                            <option value="ALL">All Years</option>
+                        </select>
+                    </div>
+                    <button type="button" id="bb-tax-docs-add-btn" onclick="taxDocsAddFiles()" class="px-3 py-1.5 rounded text-xs font-semibold bg-brand-600 hover:bg-brand-500 text-white transition shadow-sm">+ Place Documents</button>
+                </div>
+
+                <!-- Expected Tax Docs from Account Balances -->
+                <div id="bb-tax-docs-expected" class="hidden bg-amber-500/10 border border-amber-500/25 rounded-lg p-3 space-y-1.5"></div>
+
+                <!-- Drag-and-Drop Zone -->
+                <div id="bb-tax-docs-dropzone"
+                    ondragover="event.preventDefault(); this.classList.add('bb-drag-over');"
+                    ondragleave="this.classList.remove('bb-drag-over');"
+                    ondrop="taxDocsHandleDrop(event)"
+                    class="border border-dashed border-gray-700 rounded-lg p-4 text-center text-xs text-gray-400 hover:border-amber-400/50 transition cursor-pointer"
+                    onclick="taxDocsAddFiles()">
+                    Drop tax documents (PDF, PNG, JPG, CSV, XLSX) here or click <span class="text-amber-300 font-semibold">+ Place Documents</span> to copy them into your tax year folder.
+                </div>
+
+                <!-- Files List -->
+                <div class="space-y-2">
+                    <div class="flex items-center justify-between text-[10px] uppercase tracking-wider text-gray-400 font-semibold">
+                        <span>Stored Documents</span>
+                        <span id="bb-tax-docs-count" class="font-mono">0 files</span>
+                    </div>
+                    <div id="bb-tax-docs-list" class="space-y-1.5"></div>
+                </div>
+            </div>
+
+            <div class="px-5 py-2.5 border-t border-gray-700/80 bg-gray-900/40 flex justify-end shrink-0">
+                <button type="button" onclick="closeTaxDocsModal()" class="px-3.5 py-1.5 rounded text-xs font-medium text-gray-300 hover:text-white bg-gray-700/70 hover:bg-gray-700 transition">Close</button>
+            </div>
+        </div>
+    `;
+    ov.addEventListener('click', (e) => { if (e.target === ov) closeTaxDocsModal(); });
+    document.body.appendChild(ov);
+    return ov;
+}
+
+function renderTaxDocsExpectedChecklist(year) {
+    const box = document.getElementById('bb-tax-docs-expected');
+    if (!box) return;
+    const expected = (accountsData || []).filter(a => {
+        if (!a.expectTaxDoc) return false;
+        if (year === 'ALL') return true;
+        return String(a.taxDocYear || ACTIVE_TAX_YEAR || '') === String(year);
+    });
+    if (expected.length === 0) {
+        box.classList.add('hidden');
+        box.innerHTML = '';
+        return;
+    }
+    box.classList.remove('hidden');
+    const chips = expected.map(a => `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-gray-900/80 border border-amber-400/30 text-[11px] text-amber-200">${escapeHtml(a.name || 'Account')}${year === 'ALL' && a.taxDocYear ? ` <span class="font-mono text-[10px] text-amber-400">(${escapeHtml(a.taxDocYear)})</span>` : ''}</span>`).join('');
+    box.innerHTML = `
+        <div class="text-[10px] uppercase tracking-wider font-bold text-amber-300">Expected Tax Docs (${year === 'ALL' ? 'All Years' : year}) — from Account Balances</div>
+        <div class="flex flex-wrap gap-1.5">${chips}</div>
+    `;
+}
+
+function renderTaxDocsModalInfo(info) {
+    const dirLabel = document.getElementById('bb-tax-docs-dir-label');
+    const openBtn = document.getElementById('bb-tax-docs-open-dir-btn');
+    const addBtn = document.getElementById('bb-tax-docs-add-btn');
+    const dropzone = document.getElementById('bb-tax-docs-dropzone');
+    const listEl = document.getElementById('bb-tax-docs-list');
+    const countEl = document.getElementById('bb-tax-docs-count');
+    const settingsDir = document.getElementById('settings-tax-docs-dir');
+
+    const hasDir = Boolean(info && info.dir);
+    if (dirLabel) dirLabel.textContent = hasDir ? info.dir : 'No directory selected — click Choose Folder to link one';
+    if (settingsDir) settingsDir.textContent = hasDir ? info.dir : 'Not configured yet — click Choose Folder';
+    if (openBtn) openBtn.disabled = !hasDir;
+    if (addBtn) addBtn.disabled = !hasDir;
+    if (dropzone) dropzone.classList.toggle('hidden', !hasDir);
+
+    renderTaxDocsExpectedChecklist(taxDocsActiveYear);
+
+    const files = (info && Array.isArray(info.files)) ? info.files : [];
+    if (countEl) countEl.textContent = `${files.length} file${files.length === 1 ? '' : 's'}`;
+    if (!listEl) return;
+
+    if (!hasDir) {
+        listEl.innerHTML = `<div class="text-xs text-gray-500 italic text-center py-6">Select a local folder above to view and store your tax documents.</div>`;
+        return;
+    }
+    if (files.length === 0) {
+        listEl.innerHTML = `<div class="text-xs text-gray-500 italic text-center py-6">No documents found for ${taxDocsActiveYear === 'ALL' ? 'any year' : taxDocsActiveYear}. Click <span class="text-amber-300 not-italic font-semibold">+ Place Documents</span> to add files.</div>`;
+        return;
+    }
+
+    listEl.innerHTML = files.map(f => {
+        const dt = f.modifiedMs ? new Date(f.modifiedMs).toISOString().slice(0, 10) : '';
+        const safePath = String(f.fullPath || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        return `
+            <div class="flex items-center justify-between gap-2 bg-gray-900/60 hover:bg-gray-900 px-3 py-2 rounded-lg border border-gray-700/50 transition">
+                <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                    <span class="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0">${escapeHtml(f.ext || 'FILE')}</span>
+                    <div class="min-w-0">
+                        <div class="text-xs font-medium text-white truncate" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</div>
+                        <div class="text-[10px] font-mono text-gray-400">${escapeHtml(f.year || '')} · ${fmtTaxDocBytes(f.sizeBytes)}${dt ? ` · ${dt}` : ''}</div>
+                    </div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <button type="button" onclick="taxDocsOpenFile('${safePath}')" class="px-2 py-1 rounded text-[11px] font-semibold bg-gray-800 hover:bg-brand-600 text-gray-200 hover:text-white border border-gray-700 transition">Open</button>
+                    <button type="button" onclick="taxDocsDeleteFile('${safePath}', '${escapeHtml(f.name).replace(/'/g, "\\'")}')" class="px-2 py-1 rounded text-[11px] font-semibold bg-rose-950/40 hover:bg-rose-700 text-rose-300 hover:text-white border border-rose-800/50 transition">Del</button>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+window.openTaxDocsModal = async function (yearOverride) {
+    const ov = ensureTaxDocsModalDom();
+    const activeYr = yearOverride || String(document.getElementById('active-tax-year')?.value || ACTIVE_TAX_YEAR || '2026');
+    taxDocsActiveYear = activeYr;
+    const sel = document.getElementById('bb-tax-docs-year-sel');
+    if (sel) {
+        if (!Array.from(sel.options).some(o => o.value === activeYr)) {
+            const opt = document.createElement('option');
+            opt.value = activeYr;
+            opt.textContent = activeYr;
+            sel.insertBefore(opt, sel.lastElementChild);
+        }
+        sel.value = activeYr;
+    }
+    ov.classList.remove('hidden');
+    await refreshTaxDocsModal();
+};
+
+window.closeTaxDocsModal = function () {
+    const ov = document.getElementById('bb-tax-docs-overlay');
+    if (ov) ov.classList.add('hidden');
+};
+
+window.setTaxDocsYear = async function (yr) {
+    taxDocsActiveYear = yr || '2026';
+    await refreshTaxDocsModal();
+};
+
+async function refreshTaxDocsModal() {
+    if (!window.__TAURI__ || !window.__TAURI__.core) return;
+    try {
+        const yearParam = taxDocsActiveYear === 'ALL' ? null : taxDocsActiveYear;
+        const info = await window.__TAURI__.core.invoke('tax_docs_get_info', { year: yearParam });
+        renderTaxDocsModalInfo(info);
+    } catch (e) {
+        if (typeof showToast === 'function') showToast(`Tax Vault error: ${e}`, 'error');
+    }
+}
+
+window.taxDocsChooseFolder = async function () {
+    if (!window.__TAURI__ || !window.__TAURI__.core) return;
+    try {
+        const yearParam = taxDocsActiveYear === 'ALL' ? null : taxDocsActiveYear;
+        const info = await window.__TAURI__.core.invoke('tax_docs_choose_folder', { year: yearParam });
+        renderTaxDocsModalInfo(info);
+        if (info && info.dir && typeof showToast === 'function') {
+            showToast('Tax Documents directory updated', 'success');
+        }
+    } catch (e) {
+        if (typeof showToast === 'function') showToast(`Could not set folder: ${e}`, 'error');
+    }
+};
+
+window.taxDocsOpenFolder = async function (yr) {
+    if (!window.__TAURI__ || !window.__TAURI__.core) return;
+    try {
+        const yearParam = (yr && yr !== 'ALL') ? String(yr) : null;
+        await window.__TAURI__.core.invoke('tax_docs_open_folder', { year: yearParam });
+    } catch (e) {
+        if (typeof showToast === 'function') showToast(String(e), 'error');
+    }
+};
+
+window.taxDocsAddFiles = async function () {
+    if (!window.__TAURI__ || !window.__TAURI__.core) return;
+    try {
+        const targetYr = taxDocsActiveYear === 'ALL'
+            ? String(document.getElementById('active-tax-year')?.value || ACTIVE_TAX_YEAR || '2026')
+            : taxDocsActiveYear;
+        const res = await window.__TAURI__.core.invoke('tax_docs_add_files', { year: targetYr });
+        if (res && res.info) renderTaxDocsModalInfo(res.info);
+        if (res && res.added > 0 && typeof showToast === 'function') {
+            showToast(`Placed ${res.added} document${res.added === 1 ? '' : 's'} into ${targetYr}/`, 'success');
+        }
+    } catch (e) {
+        if (typeof showToast === 'function') showToast(String(e), 'error');
+    }
+};
+
+window.taxDocsHandleDrop = async function (e) {
+    e.preventDefault();
+    const dz = document.getElementById('bb-tax-docs-dropzone');
+    if (dz) dz.classList.remove('bb-drag-over');
+    if (!window.__TAURI__ || !window.__TAURI__.core) return;
+    const files = Array.from(e.dataTransfer?.files || []);
+    if (files.length === 0) return;
+    const targetYr = taxDocsActiveYear === 'ALL'
+        ? String(document.getElementById('active-tax-year')?.value || ACTIVE_TAX_YEAR || '2026')
+        : taxDocsActiveYear;
+    let added = 0;
+    let lastInfo = null;
+    for (const file of files) {
+        try {
+            const buf = await file.arrayBuffer();
+            const res = await window.__TAURI__.core.invoke('tax_docs_upload_bytes', {
+                year: targetYr,
+                filename: file.name,
+                bytes: Array.from(new Uint8Array(buf))
+            });
+            if (res && res.info) lastInfo = res.info;
+            added++;
+        } catch (err) {
+            if (typeof showToast === 'function') showToast(`Failed to place ${file.name}: ${err}`, 'error');
+        }
+    }
+    if (lastInfo) renderTaxDocsModalInfo(lastInfo);
+    if (added > 0 && typeof showToast === 'function') {
+        showToast(`Placed ${added} document${added === 1 ? '' : 's'} into ${targetYr}/`, 'success');
+    }
+};
+
+window.taxDocsOpenFile = async function (fullPath) {
+    if (!window.__TAURI__ || !window.__TAURI__.core) return;
+    try {
+        await window.__TAURI__.core.invoke('tax_docs_open_file', { fullPath });
+    } catch (e) {
+        if (typeof showToast === 'function') showToast(String(e), 'error');
+    }
+};
+
+window.taxDocsDeleteFile = async function (fullPath, name) {
+    if (!window.__TAURI__ || !window.__TAURI__.core) return;
+    if (!confirm(`Delete "${name}" from your Tax Documents directory?`)) return;
+    try {
+        const yearParam = taxDocsActiveYear === 'ALL' ? null : taxDocsActiveYear;
+        const info = await window.__TAURI__.core.invoke('tax_docs_delete_file', { fullPath, year: yearParam });
+        renderTaxDocsModalInfo(info);
+        if (typeof showToast === 'function') showToast(`Deleted "${name}"`, 'success');
+    } catch (e) {
+        if (typeof showToast === 'function') showToast(String(e), 'error');
+    }
+};
+
+setTimeout(() => {
+    if (typeof refreshSettingsTaxDocsDir === 'function') refreshSettingsTaxDocsDir();
+}, 1500);

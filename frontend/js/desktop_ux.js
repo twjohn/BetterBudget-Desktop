@@ -913,6 +913,11 @@
                 if (typeof closeAccountHistoryModal === 'function') closeAccountHistoryModal();
                 return;
             }
+            const tdm = document.getElementById('bb-tax-docs-overlay');
+            if (tdm && !tdm.classList.contains('hidden')) {
+                if (typeof closeTaxDocsModal === 'function') closeTaxDocsModal();
+                return;
+            }
             closePalette();
             currentLightboxIdx = -1;
             if (typeof closePhoneDropModal === 'function') closePhoneDropModal();
