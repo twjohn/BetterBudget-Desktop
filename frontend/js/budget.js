@@ -1117,10 +1117,10 @@ function renderCreditCards() {
             : `<span class="text-[10px] text-gray-500 italic">Assign a tag</span>`;
 
         colEl.innerHTML = `
-            <div class="flex items-center justify-between gap-2 pb-1.5 border-b border-gray-700/60">
+            <div class="flex items-center justify-between gap-1.5 h-7 pb-1.5 border-b border-gray-700/60">
                 <div class="flex items-center gap-1.5 min-w-0">
-                    <span class="text-[11px] font-bold uppercase tracking-wider ${col.headerColor}">${col.label}</span>
-                    <span id="cc-col-total-${col.key}" class="text-[11px] font-mono font-semibold text-gray-400">(${fmtBal(colTotal)})</span>
+                    <span class="text-[11px] font-bold uppercase tracking-wider whitespace-nowrap truncate ${col.headerColor}" title="${col.label}">${col.label}</span>
+                    <span id="cc-col-total-${col.key}" class="text-[11px] font-mono font-semibold text-gray-400 whitespace-nowrap shrink-0">(${fmtBal(colTotal)})</span>
                 </div>
                 ${addBtnHtml}
             </div>
@@ -2766,10 +2766,10 @@ function renderAccounts() {
             : `<span class="text-[10px] text-gray-500 italic">Assign a tag</span>`;
 
         colEl.innerHTML = `
-            <div class="flex items-center justify-between gap-2 pb-1.5 border-b border-gray-700/60">
+            <div class="flex items-center justify-between gap-1.5 h-7 pb-1.5 border-b border-gray-700/60">
                 <div class="flex items-center gap-1.5 min-w-0">
-                    <span class="text-[11px] font-bold uppercase tracking-wider ${col.headerColor}">${col.label}</span>
-                    <span class="text-[11px] font-mono font-semibold text-gray-400">(${fmtBal(colTotal)})</span>
+                    <span class="text-[11px] font-bold uppercase tracking-wider whitespace-nowrap truncate ${col.headerColor}" title="${col.label}">${col.label}</span>
+                    <span class="text-[11px] font-mono font-semibold text-gray-400 whitespace-nowrap shrink-0">(${fmtBal(colTotal)})</span>
                 </div>
                 ${addBtnHtml}
             </div>
