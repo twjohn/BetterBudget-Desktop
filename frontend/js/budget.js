@@ -777,7 +777,7 @@ function renderPurchases() {
         if (imgCount > 0) {
             imagesHtml = p.imageUrls.map(url => `
                 <div class="relative group/img inline-block">
-                    <img data-src="${url}" loading="lazy" decoding="async" onclick="openImageViewer('${url}')" class="h-24 w-24 object-cover rounded shadow-sm border border-gray-700/50 cursor-pointer hover:border-teal-400 transition bg-gray-950" title="Click to enlarge">
+                    <img data-src="${url}" loading="lazy" decoding="async" onclick="openImageViewer('${url}', { fromEl: this })" class="h-24 w-24 object-cover rounded shadow-sm border border-gray-700/50 cursor-pointer hover:border-teal-400 transition bg-gray-950" title="Click to preview">
                     <button onclick="deletePurchaseImage('${p.id}', '${url}')" class="delete-action-btn absolute top-1 right-1 bg-red-600 hover:bg-red-700 text-white rounded-full p-1 shadow opacity-0 group-hover/img:opacity-100 transition" title="Remove Image">
                         <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                     </button>
@@ -1426,7 +1426,7 @@ function createAssetItemHtml(asset, isSubcategory = false, isTradingCard = false
     if (imgCount > 0) {
         imagesHtml = asset.imageUrls.map(url => `
             <div class="relative group/img inline-block">
-                <img data-src="${url}" loading="lazy" decoding="async" onclick="openImageViewer('${url}')" class="h-24 w-24 object-cover rounded shadow-sm border border-gray-700/50 cursor-pointer hover:border-indigo-400 transition bg-gray-950" title="Click to enlarge">
+                <img data-src="${url}" loading="lazy" decoding="async" onclick="openImageViewer('${url}', { fromEl: this })" class="h-24 w-24 object-cover rounded shadow-sm border border-gray-700/50 cursor-pointer hover:border-indigo-400 transition bg-gray-950" title="Click to preview">
                 <button onclick="deleteAssetImage('${asset.id}', '${url}')" class="delete-action-btn absolute top-1 right-1 bg-red-600 hover:bg-red-700 text-white rounded-full p-1 shadow opacity-0 group-hover/img:opacity-100 transition" title="Remove Image">
                     <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                 </button>

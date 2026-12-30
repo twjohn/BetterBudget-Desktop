@@ -568,7 +568,7 @@
         lightboxSources = activeAlbumItem.photos.map(p => p.src);
         currentLightboxIdx = photoIdx;
         if (typeof openImageViewer === 'function') {
-            openImageViewer(lightboxSources[photoIdx]);
+            openImageViewer(lightboxSources[photoIdx], { forceModal: true });
         }
     };
 
@@ -736,7 +736,7 @@
         lightboxSources = galleryImages.map(g => g.src);
         currentLightboxIdx = idx;
         if (typeof openImageViewer === 'function') {
-            openImageViewer(item.src);
+            openImageViewer(item.src, { title: item.name, sources: item.photos ? item.photos.map(p => p.src) : [item.src], index: 0 });
         }
     };
 
@@ -865,6 +865,11 @@
                 if (typeof closeImageViewer === 'function') closeImageViewer();
                 return;
             }
+            const sidePane = document.getElementById('bb-photo-side-pane');
+            if (sidePane && !sidePane.classList.contains('hidden')) {
+                if (typeof closeImageViewer === 'function') closeImageViewer();
+                return;
+            }
             const album = document.getElementById('bb-album-overlay');
             if (album && !album.classList.contains('hidden')) {
                 window.closeGalleryAlbumModal();
@@ -902,6 +907,15 @@
                 currentLightboxIdx = (currentLightboxIdx + (e.key === 'ArrowRight' ? 1 : -1) + lightboxSources.length) % lightboxSources.length;
                 const img = document.getElementById('image-viewer-img');
                 if (img) img.src = lightboxSources[currentLightboxIdx];
+                return;
+            }
+            const sidePane = document.getElementById('bb-photo-side-pane');
+            const tag = document.activeElement && document.activeElement.tagName;
+            if (sidePane && !sidePane.classList.contains('hidden') && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+                if (typeof stepSidePhotoViewer === 'function') {
+                    e.preventDefault();
+                    stepSidePhotoViewer(e.key === 'ArrowRight' ? 1 : -1);
+                }
             }
         }
     });

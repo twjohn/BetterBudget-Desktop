@@ -1098,3 +1098,21 @@ html[data-privacy="1"] canvas {
     grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)) !important;
 }
 
+/* Docked Right-Side Photo Preview Pane (Large screens >= 1280px) */
+#bb-photo-side-pane {
+    width: clamp(440px, 44vw, 920px);
+}
+
+@media (min-width: 1280px) {
+    html.bb-photo-pane-open #main-content-area {
+        padding-right: calc(clamp(440px, 44vw, 920px) + 1rem) !important;
+        transition: padding-right 0.16s ease;
+    }
+}
+
+@media (max-width: 1279px) {
+    #bb-photo-side-pane {
+        display: none !important;
+    }
+}
+
