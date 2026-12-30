@@ -54,9 +54,12 @@ function updateNetWorthChart() {
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
+                interaction: { mode: 'index', axis: 'x', intersect: false },
                 plugins: {
                     legend: { display: false },
                     tooltip: {
+                        mode: 'index',
+                        intersect: false,
                         backgroundColor: tooltipBg,
                         titleColor: tooltipText,
                         bodyColor: tooltipText,
@@ -154,9 +157,12 @@ function updateNetWorthChart() {
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
+                interaction: { mode: 'index', axis: 'x', intersect: false },
                 plugins: {
                     legend: { display: false },
                     tooltip: {
+                        mode: 'index',
+                        intersect: false,
                         backgroundColor: tooltipBg,
                         borderColor: tooltipBorder,
                         borderWidth: 1,
