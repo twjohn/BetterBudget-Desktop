@@ -946,7 +946,7 @@ function updateCreditColumnSubtotals() {
     Object.keys(totals).forEach(key => {
         const el = document.getElementById(`cc-col-total-${key}`);
         if (el) {
-            el.textContent = `($${totals[key].toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`;
+            el.textContent = `$${totals[key].toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
         }
     });
     const utilBadge = document.getElementById('card-util-creditcards');
@@ -1117,10 +1117,10 @@ function renderCreditCards() {
             : `<span class="text-[10px] text-gray-500 italic">Assign a tag</span>`;
 
         colEl.innerHTML = `
-            <div class="flex items-center justify-between gap-1.5 h-7 pb-1.5 border-b border-gray-700/60">
-                <div class="flex items-center gap-1.5 min-w-0">
-                    <span class="text-[11px] font-bold uppercase tracking-wider whitespace-nowrap truncate ${col.headerColor}" title="${col.label}">${col.label}</span>
-                    <span id="cc-col-total-${col.key}" class="text-[11px] font-mono font-semibold text-gray-400 whitespace-nowrap shrink-0">(${fmtBal(colTotal)})</span>
+            <div class="flex items-center justify-between gap-2 pb-2 border-b border-gray-700/60">
+                <div class="flex flex-col min-w-0 leading-tight">
+                    <span class="text-[11px] font-bold uppercase tracking-wider ${col.headerColor}">${col.label}</span>
+                    <span id="cc-col-total-${col.key}" class="text-xs font-mono font-semibold text-gray-300 mt-0.5">${fmtBal(colTotal)}</span>
                 </div>
                 ${addBtnHtml}
             </div>
@@ -2766,10 +2766,10 @@ function renderAccounts() {
             : `<span class="text-[10px] text-gray-500 italic">Assign a tag</span>`;
 
         colEl.innerHTML = `
-            <div class="flex items-center justify-between gap-1.5 h-7 pb-1.5 border-b border-gray-700/60">
-                <div class="flex items-center gap-1.5 min-w-0">
-                    <span class="text-[11px] font-bold uppercase tracking-wider whitespace-nowrap truncate ${col.headerColor}" title="${col.label}">${col.label}</span>
-                    <span class="text-[11px] font-mono font-semibold text-gray-400 whitespace-nowrap shrink-0">(${fmtBal(colTotal)})</span>
+            <div class="flex items-center justify-between gap-2 pb-2 border-b border-gray-700/60">
+                <div class="flex flex-col min-w-0 leading-tight">
+                    <span class="text-[11px] font-bold uppercase tracking-wider ${col.headerColor}">${col.label}</span>
+                    <span class="text-xs font-mono font-semibold text-gray-300 mt-0.5">${fmtBal(colTotal)}</span>
                 </div>
                 ${addBtnHtml}
             </div>
@@ -3398,10 +3398,10 @@ function calculateAndUpdateUI() {
     const debtsSum = calcTotal(expenseData.debts);
     const yearlySum = calcTotal(expenseData.yearly);
 
-    if (document.getElementById('subtotal-needs')) document.getElementById('subtotal-needs').textContent = `(${fmt(needsSum)})`;
-if (document.getElementById('subtotal-wants')) document.getElementById('subtotal-wants').textContent = `(${fmt(wantsSum)})`;
-if (document.getElementById('subtotal-debts')) document.getElementById('subtotal-debts').textContent = `(${fmt(debtsSum)})`;
-if (document.getElementById('subtotal-yearly')) document.getElementById('subtotal-yearly').textContent = `(${fmt(yearlySum)})`;
+    if (document.getElementById('subtotal-needs')) document.getElementById('subtotal-needs').textContent = fmt(needsSum);
+if (document.getElementById('subtotal-wants')) document.getElementById('subtotal-wants').textContent = fmt(wantsSum);
+if (document.getElementById('subtotal-debts')) document.getElementById('subtotal-debts').textContent = fmt(debtsSum);
+if (document.getElementById('subtotal-yearly')) document.getElementById('subtotal-yearly').textContent = `${fmt(yearlySum)}/yr`;
 
 if (document.getElementById('card-total-expenses')) document.getElementById('card-total-expenses').textContent = `${fmt(totalExpenses)}/mo`;
 if (document.getElementById('inline-monthly-expenses')) document.getElementById('inline-monthly-expenses').textContent = `${fmt(totalExpenses)}/mo`;
