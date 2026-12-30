@@ -648,10 +648,14 @@ html, body {
     padding-bottom: 0 !important;
 }
 
-.bb-snapshot-ribbon > div {
+.bb-snapshot-ribbon > div,
+.bb-snapshot-ribbon > button {
     min-width: 0 !important;
     background-color: rgb(var(--color-gray-900)) !important;
     border: 0 !important;
+}
+.bb-snapshot-ribbon > button:hover {
+    background-color: var(--bb-surface-alt) !important;
 }
 
 /* Quick Calculations Summary strip inside Income & Contributions:
@@ -971,5 +975,83 @@ html[data-overview-hidden="1"][data-active-tab="all"] #left-main-column {
 }
 *::-webkit-scrollbar-thumb:hover {
     background: rgb(var(--c-brand-400) / 0.85);
+}
+
+/* ==========================================================================
+   V0.7.0 UI/UX POLISH: RESIZABLE SPLIT, STICKY TOOLBARS, PRIVACY MODE, MUTING
+   ========================================================================== */
+
+/* Resizable split-screen divider in View All mode (desktop > 1340px) */
+@media (min-width: 1341px) {
+    html[data-active-tab="all"]:not([data-overview-hidden="1"]) #main-grid {
+        grid-template-columns: minmax(360px, var(--bb-split-left, 58.3%)) 10px minmax(340px, 1fr) !important;
+        gap: 0.25rem !important;
+    }
+    html[data-active-tab="all"]:not([data-overview-hidden="1"]) #left-main-column {
+        grid-column: 1 / 2 !important;
+    }
+    html[data-active-tab="all"]:not([data-overview-hidden="1"]) #bb-split-resizer {
+        display: flex !important;
+        grid-column: 2 / 3 !important;
+        align-items: center;
+        justify-content: center;
+        cursor: col-resize;
+        user-select: none;
+        height: 100%;
+    }
+    html[data-active-tab="all"]:not([data-overview-hidden="1"]) #right-overview-sidebar {
+        grid-column: 3 / 4 !important;
+    }
+}
+
+#bb-split-resizer .bb-split-grip {
+    width: 3px;
+    height: 44px;
+    border-radius: 9999px;
+    background: var(--bb-hairline-strong);
+    transition: background-color 0.15s ease, height 0.15s ease, width 0.15s ease;
+}
+
+#bb-split-resizer:hover .bb-split-grip,
+body.bb-resizing #bb-split-resizer .bb-split-grip {
+    background: rgb(var(--c-brand-400));
+    height: 68px;
+    width: 4px;
+}
+
+body.bb-resizing {
+    cursor: col-resize !important;
+    user-select: none !important;
+}
+
+/* Sticky Search & Toolbar in long lists (Purchases & Physical Assets) */
+.bb-sticky-toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 15;
+    background-color: rgb(var(--color-gray-800));
+    padding-top: 0.25rem;
+    padding-bottom: 0.5rem;
+    margin-top: -0.25rem;
+    border-bottom: 1px solid var(--bb-hairline);
+}
+
+/* Privacy / Discreet Mode (Ctrl+Shift+H) */
+html[data-privacy="1"] #hero-net-worth,
+html[data-privacy="1"] #hero-nw-delta,
+html[data-privacy="1"] .bb-hero-metrics .font-mono,
+html[data-privacy="1"] #top-summary-banner .font-mono,
+html[data-privacy="1"] #overview-content-wrapper .font-mono,
+html[data-privacy="1"] .tab-section .font-mono,
+html[data-privacy="1"] input[type="number"],
+html[data-privacy="1"] canvas {
+    filter: blur(7px) !important;
+    user-select: none !important;
+    transition: filter 0.15s ease;
+}
+
+/* Subtle muting for $0.00 summary values so non-zero figures pop */
+.bb-zero-muted {
+    opacity: 0.45 !important;
 }
 

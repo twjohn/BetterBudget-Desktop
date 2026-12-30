@@ -2315,6 +2315,14 @@ function renderLists() {
             return String(item.name || '').toLowerCase().includes(expenseSearchQuery) || tagStr.includes(expenseSearchQuery);
         });
 
+        if (filtered.length === 0) {
+            const emptyMsg = expenseSearchQuery
+                ? 'No matching expenses.'
+                : (category === 'debts' ? 'No monthly debts — nice!' : 'No items yet. Click + Add above.');
+            container.innerHTML = `<div class="text-[11px] text-gray-500/80 italic py-3 px-2 text-center border border-dashed border-gray-800 rounded">${emptyMsg}</div>`;
+            return;
+        }
+
         filtered.forEach(item => {
             const hasTags = Array.isArray(item.tags) && item.tags.length > 0;
             const row = document.createElement('div');

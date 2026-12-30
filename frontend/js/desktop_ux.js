@@ -97,6 +97,8 @@
             { label: 'Annual Tax-Year & IRS Limit Summary', tag: 'Report', run: () => typeof openAnnualSummaryModal === 'function' && openAnnualSummaryModal() },
             { label: 'Import Bank / Card Statement (CSV or PDF)', tag: 'Import', run: () => typeof openCsvImportModal === 'function' && openCsvImportModal() },
             { label: 'Scan Purchases for Duplicates', tag: 'Cleanup', run: () => typeof openPurchaseDupScanner === 'function' && openPurchaseDupScanner() },
+            { label: 'Toggle Privacy / Discreet Mode (Ctrl+Shift+H)', tag: 'Privacy', run: () => typeof togglePrivacyMode === 'function' && togglePrivacyMode() },
+            { label: 'Keyboard Shortcuts Cheat Sheet (?)', tag: 'Help', run: () => typeof openShortcutsModal === 'function' && openShortcutsModal() },
             { label: 'Undo Last Action (Ctrl+Z)', tag: 'Action', run: () => window.triggerGlobalUndo() },
             { label: 'Export Excel Workbook (.xlsx)', tag: 'Export', run: () => typeof downloadFile === 'function' && downloadFile('/api/export/excel', 'budget_export.xlsx') },
             { label: 'Export CSV Spreadsheet', tag: 'Export', run: () => typeof downloadFile === 'function' && downloadFile('/api/export/spreadsheet', 'budget_spreadsheet_export.csv') },
@@ -881,6 +883,11 @@
             const dupm = document.getElementById('bb-dup-scanner-overlay');
             if (dupm && !dupm.classList.contains('hidden')) {
                 if (typeof closePurchaseDupScanner === 'function') closePurchaseDupScanner();
+                return;
+            }
+            const scm = document.getElementById('bb-shortcuts-overlay');
+            if (scm && !scm.classList.contains('hidden')) {
+                if (typeof closeShortcutsModal === 'function') closeShortcutsModal();
                 return;
             }
             closePalette();

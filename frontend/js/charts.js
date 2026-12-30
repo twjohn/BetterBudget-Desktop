@@ -191,26 +191,48 @@ function updateNetWorthChart() {
         let curLiquid = accountsData.reduce((sum, a) => sum + (a.history.length > 0 ? a.history[0].balance : 0), 0);
         let curDebt = creditCardsData.reduce((sum, c) => sum + (c.balance || 0), 0);
 
-        let labels = ['Liquid Cash'];
-        let data = [Math.max(0, curLiquid)];
-        let colors = ['#3b82f6'];
+        const rawSlices = [];
+        if (curLiquid > 0) {
+            rawSlices.push({ label: 'Liquid Cash', value: curLiquid, color: '#3b82f6' });
+        }
 
+        const palette = ['#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#06b6d4', '#14b8a6', '#f97316', '#a855f7'];
         physicalAssetsData.forEach((cat, idx) => {
             const catVal = cat.items.reduce((s, i) => s + (i.value || 0), 0) +
                            cat.subcategories.reduce((s, sc) => s + sc.items.reduce((si, i) => si + (i.value || 0), 0), 0);
             if (catVal > 0) {
-                labels.push(cat.name);
-                data.push(catVal);
-                const palette = ['#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#06b6d4'];
-                colors.push(palette[idx % palette.length]);
+                rawSlices.push({ label: cat.name, value: catVal, color: palette[idx % palette.length] });
             }
         });
 
-        if (curDebt > 0) {
-            labels.push('Liabilities');
-            data.push(curDebt);
-            colors.push('#ef4444');
+        rawSlices.sort((a, b) => b.value - a.value);
+        const totalPositive = rawSlices.reduce((s, x) => s + x.value, 0) + (curDebt > 0 ? curDebt : 0);
+
+        const finalSlices = [];
+        const groupedSmall = [];
+        rawSlices.forEach((sl, idx) => {
+            const share = totalPositive > 0 ? (sl.value / totalPositive) * 100 : 0;
+            if (rawSlices.length > 8 && (share < 2.0 || idx >= 7)) {
+                groupedSmall.push(sl);
+            } else {
+                finalSlices.push(sl);
+            }
+        });
+        if (groupedSmall.length > 0) {
+            finalSlices.push({
+                label: `Other Small (${groupedSmall.length})`,
+                value: groupedSmall.reduce((s, x) => s + x.value, 0),
+                color: '#6b7280',
+                grouped: groupedSmall
+            });
         }
+        if (curDebt > 0) {
+            finalSlices.push({ label: 'Liabilities', value: curDebt, color: '#ef4444' });
+        }
+
+        const labels = finalSlices.map(s => s.label);
+        const data = finalSlices.map(s => s.value);
+        const colors = finalSlices.map(s => s.color);
 
         netWorthChartInstance = new Chart(ctx, {
             type: 'doughnut',
@@ -229,11 +251,20 @@ function updateNetWorthChart() {
                 plugins: {
                     legend: {
                         position: 'bottom',
-                        labels: { color: tickColor, font: { size: 10 }, boxWidth: 10, padding: 8 }
+                        labels: { color: tickColor, font: { size: 10 }, boxWidth: 9, padding: 6 }
                     },
                     tooltip: {
                         callbacks: {
-                            label: (ctx) => ` ${ctx.label}: $${ctx.parsed.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                            label: (c) => {
+                                const val = Number(c.parsed) || 0;
+                                const pct = totalPositive > 0 ? ((val / totalPositive) * 100).toFixed(1) : '0.0';
+                                return ` ${c.label}: $${val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${pct}%)`;
+                            },
+                            afterLabel: (c) => {
+                                const sl = finalSlices[c.dataIndex];
+                                if (!sl || !sl.grouped || sl.grouped.length === 0) return '';
+                                return sl.grouped.slice(0, 6).map(g => `  • ${g.label}: $${g.value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+                            }
                         }
                     }
                 },

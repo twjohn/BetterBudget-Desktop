@@ -735,6 +735,7 @@ async function forceSync() {
             if (typeof renderUpcomingRenewals === 'function') renderUpcomingRenewals();
             if (typeof renderNetWorthMomentum === 'function') renderNetWorthMomentum(c.net_worth);
             if (typeof renderBudgetVsActual === 'function') renderBudgetVsActual();
+            if (typeof applyZeroValueMuting === 'function') applyZeroValueMuting();
 
             if (c.retirement_projections) {
                 const proj = c.retirement_projections;

@@ -3292,8 +3292,212 @@
         });
     };
 
+    // =========================================================================
+    // 19. V0.7.0 UI/UX POLISH: RESIZABLE SPLIT, JUMP TILES, PRIVACY, SHORTCUTS
+    // =========================================================================
+    function initSplitResizer() {
+        const resizer = document.getElementById('bb-split-resizer');
+        const grid = document.getElementById('main-grid');
+        if (!resizer || !grid) return;
+
+        const saved = parseFloat(localStorage.getItem('bb_split_pct'));
+        if (!isNaN(saved) && saved >= 35 && saved <= 72) {
+            document.documentElement.style.setProperty('--bb-split-left', `${saved}%`);
+        }
+
+        let dragging = false;
+        resizer.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            dragging = true;
+            document.body.classList.add('bb-resizing');
+        });
+        window.addEventListener('mousemove', (e) => {
+            if (!dragging) return;
+            const rect = grid.getBoundingClientRect();
+            if (rect.width <= 0) return;
+            const pct = Math.max(35, Math.min(72, ((e.clientX - rect.left) / rect.width) * 100));
+            document.documentElement.style.setProperty('--bb-split-left', `${pct.toFixed(1)}%`);
+            localStorage.setItem('bb_split_pct', pct.toFixed(1));
+        });
+        window.addEventListener('mouseup', () => {
+            if (!dragging) return;
+            dragging = false;
+            document.body.classList.remove('bb-resizing');
+        });
+        resizer.addEventListener('dblclick', () => {
+            document.documentElement.style.setProperty('--bb-split-left', '58.3%');
+            localStorage.removeItem('bb_split_pct');
+            if (typeof showToast === 'function') showToast('Split width reset to default', 'info');
+        });
+    }
+
+    window.jumpToSnapshotSection = function (sectionKey) {
+        const map = {
+            expenses: { tab: 'expenses', label: 'Expenses', content: 'content-expenses', icon: 'icon-expenses', card: 'section-expenses' },
+            accounts: { tab: 'accounts', label: 'Accounts', content: 'content-accounts', icon: 'icon-accounts', card: 'section-accounts' },
+            creditcards: { tab: 'creditcards', label: 'Credit Cards', content: 'content-creditcards', icon: 'icon-creditcards', card: 'section-creditcards' },
+            assets: { tab: 'assets', label: 'Physical Assets', content: 'content-assets', icon: 'icon-assets', card: 'section-assets' }
+        };
+        const info = map[sectionKey];
+        if (!info) return;
+        const activeTab = document.documentElement.getAttribute('data-active-tab') || 'all';
+        if (activeTab !== 'all' && activeTab !== info.tab && typeof switchTab === 'function') {
+            switchTab(info.tab, info.label);
+        }
+        if (typeof window.openSection === 'function') {
+            window.openSection(info.content, info.icon);
+        }
+        const cardEl = document.getElementById(info.card);
+        if (cardEl) {
+            setTimeout(() => cardEl.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+        }
+    };
+
+    window.toggleAllViewSections = function () {
+        const pairs = [
+            ['content-income-contrib', 'icon-income-contrib'],
+            ['content-expenses', 'icon-expenses'],
+            ['content-purchases', 'icon-purchases'],
+            ['content-accounts', 'icon-accounts'],
+            ['content-creditcards', 'icon-creditcards'],
+            ['content-assets', 'icon-assets']
+        ];
+        const anyCollapsed = pairs.some(([cid]) => {
+            const el = document.getElementById(cid);
+            return el && el.classList.contains('hidden');
+        });
+        pairs.forEach(([cid, iid]) => {
+            const el = document.getElementById(cid);
+            if (!el) return;
+            const isHidden = el.classList.contains('hidden');
+            if (anyCollapsed && isHidden && typeof toggleSection === 'function') {
+                toggleSection(cid, iid);
+            } else if (!anyCollapsed && !isHidden && typeof toggleSection === 'function') {
+                toggleSection(cid, iid);
+            }
+        });
+        const btn = document.getElementById('bb-expand-all-btn');
+        if (btn) btn.textContent = anyCollapsed ? 'Collapse All' : 'Expand All';
+    };
+
+    window.togglePrivacyMode = function (forceState) {
+        const cur = document.documentElement.getAttribute('data-privacy') === '1';
+        const next = typeof forceState === 'boolean' ? forceState : !cur;
+        document.documentElement.setAttribute('data-privacy', next ? '1' : '0');
+        localStorage.setItem('bb_privacy_mode', next ? '1' : '0');
+        const btn = document.getElementById('bb-privacy-btn');
+        if (btn) {
+            btn.classList.toggle('text-brand-400', next);
+            btn.classList.toggle('text-gray-400', !next);
+            btn.title = next
+                ? 'Privacy Mode ON — Click or press Ctrl+Shift+H to reveal balances'
+                : 'Privacy / Discreet Mode — Blur Balances (Ctrl+Shift+H)';
+        }
+        if (typeof forceState !== 'boolean' && typeof showToast === 'function') {
+            showToast(next ? 'Privacy Mode enabled (balances blurred)' : 'Privacy Mode disabled', 'info');
+        }
+    };
+
+    window.openShortcutsModal = function () {
+        let overlay = document.getElementById('bb-shortcuts-overlay');
+        if (!overlay) {
+            overlay = document.createElement('div');
+            overlay.id = 'bb-shortcuts-overlay';
+            overlay.className = 'hidden fixed inset-0 z-[280] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4';
+            const rows = [
+                ['Ctrl + K', 'Open Command Palette & Global Search'],
+                ['Ctrl + F', 'Focus Active Section Search Bar'],
+                ['Ctrl + Z', 'Undo Last Delete / Import / Duplicate (20-step stack)'],
+                ['Ctrl + \\', 'Toggle Overview Split Pane in View All'],
+                ['Ctrl + Shift + H', 'Toggle Privacy / Discreet Mode (Blur Balances)'],
+                ['?  or  Ctrl + /', 'Open Keyboard Shortcuts Cheat Sheet'],
+                ['← / →', 'Previous / Next Photo in Full-Screen Lightbox'],
+                ['Double-Click $', 'Select entire numeric value for instant overwrite'],
+                ['Enter', 'Commit & blur inline ledger fields'],
+                ['Esc', 'Close active modal, lightbox, or palette']
+            ];
+            overlay.innerHTML = `
+                <div class="bg-gray-800 border border-gray-700 rounded-lg shadow-2xl max-w-lg w-full overflow-hidden">
+                    <div class="flex items-center justify-between px-5 py-3.5 border-b border-gray-700/80">
+                        <div>
+                            <div class="text-[10px] uppercase tracking-[0.14em] text-brand-300">Desktop Productivity</div>
+                            <h3 class="text-base font-semibold text-white">Keyboard Shortcuts</h3>
+                        </div>
+                        <button type="button" onclick="closeShortcutsModal()" class="text-gray-400 hover:text-white px-2 py-1 rounded hover:bg-gray-700/60 text-sm">✕</button>
+                    </div>
+                    <div class="p-4 divide-y divide-gray-800 text-xs">
+                        ${rows.map(([k, desc]) => `
+                            <div class="flex items-center justify-between gap-4 py-2">
+                                <span class="text-gray-300">${desc}</span>
+                                <kbd class="px-2 py-0.5 rounded bg-gray-900 border border-gray-700 font-mono text-[10px] text-brand-300 whitespace-nowrap">${k}</kbd>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+            `;
+            overlay.addEventListener('click', (e) => {
+                if (e.target === overlay) window.closeShortcutsModal();
+            });
+            document.body.appendChild(overlay);
+        }
+        overlay.classList.remove('hidden');
+    };
+
+    window.closeShortcutsModal = function () {
+        const overlay = document.getElementById('bb-shortcuts-overlay');
+        if (overlay) overlay.classList.add('hidden');
+    };
+
+    window.applyZeroValueMuting = function () {
+        const ids = [
+            'sum-ira', 'sum-savings', 'sum-stipend',
+            'quick-ira-contrib', 'quick-savings-contrib',
+            'banner-credit', 'banner-yearly'
+        ];
+        ids.forEach(id => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            const txt = String(el.textContent || '');
+            const nums = txt.match(/[\d,.]+/g) || [];
+            const allZero = nums.length > 0 && nums.every(n => parseFloat(n.replace(/,/g, '')) === 0);
+            el.classList.toggle('bb-zero-muted', allZero);
+        });
+    };
+
+    // Inline numeric polish: double-click selects all; Enter blurs in Purchases & Assets
+    document.addEventListener('dblclick', (e) => {
+        if (e.target && e.target.tagName === 'INPUT' && e.target.type === 'number') {
+            try { e.target.select(); } catch (_) {}
+        }
+    });
+    document.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'h') {
+            e.preventDefault();
+            window.togglePrivacyMode();
+        } else if (
+            ((e.ctrlKey || e.metaKey) && e.key === '/') ||
+            (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey)
+        ) {
+            const tag = document.activeElement && document.activeElement.tagName;
+            if (e.key === '?' && (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT')) return;
+            e.preventDefault();
+            const ov = document.getElementById('bb-shortcuts-overlay');
+            if (ov && !ov.classList.contains('hidden')) window.closeShortcutsModal();
+            else window.openShortcutsModal();
+        } else if (e.key === 'Enter' && e.target && e.target.tagName === 'INPUT') {
+            if (e.target.closest('#section-purchases, #section-assets')) {
+                e.target.blur();
+            }
+        }
+    });
+
     // Restore overview pane toggle & initial snapshot list
     setTimeout(() => {
+        initSplitResizer();
+        if (localStorage.getItem('bb_privacy_mode') === '1') {
+            window.togglePrivacyMode(true);
+        }
+        window.applyZeroValueMuting();
         window.loadAppPreferences();
         if (localStorage.getItem('bb_overview_hidden') === '1') {
             window.toggleOverviewPane(true);
