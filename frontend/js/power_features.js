@@ -1422,7 +1422,10 @@
                                         <span class="font-bold text-brand-300 uppercase tracking-wider text-[11px]">Merchant Auto-Categorization Rules</span>
                                         <span class="text-[10px] text-gray-400 ml-2">Also auto-learns from your existing Purchase Tracker history.</span>
                                     </div>
-                                    <button type="button" onclick="toggleCatRulesPanel(false)" class="text-gray-400 hover:text-white text-xs px-1.5 py-0.5 rounded hover:bg-gray-800">Hide</button>
+                                    <div class="flex items-center gap-2">
+                                        <button type="button" onclick="addStarterCategoryRules()" class="text-[10px] px-2 py-0.5 rounded bg-brand-600/20 hover:bg-brand-600/35 text-brand-300 border border-brand-500/30 font-semibold transition">+ Starter Presets</button>
+                                        <button type="button" onclick="toggleCatRulesPanel(false)" class="text-gray-400 hover:text-white text-xs px-1.5 py-0.5 rounded hover:bg-gray-800">Hide</button>
+                                    </div>
                                 </div>
                                 <div class="grid grid-cols-1 sm:grid-cols-[1fr_110px_120px_auto] gap-2 items-center">
                                     <input type="text" id="bb-rule-keyword" placeholder="Keyword (e.g. DOORDASH, STEAM, GROCER)" class="bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-white font-mono">
@@ -1446,7 +1449,7 @@
                                                 <th class="p-2 w-8"></th>
                                                 <th class="p-2 w-28">Date</th>
                                                 <th class="p-2">Description</th>
-                                                <th class="p-2 w-28">Category</th>
+                                                <th class="p-2 w-36">Category</th>
                                                 <th class="p-2 w-28 text-right">Amount</th>
                                             </tr>
                                         </thead>
@@ -1456,8 +1459,14 @@
                             </div>
                         </div>
                     </div>
-                    <div class="px-5 py-3 border-t border-gray-700/70 bg-gray-900/40 flex items-center justify-between gap-3 shrink-0">
-                        <span id="bb-csv-summary" class="text-xs text-gray-400 font-mono">No file loaded</span>
+                    <div class="px-5 py-3 border-t border-gray-700/70 bg-gray-900/40 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                        <div class="flex flex-wrap items-center gap-3">
+                            <span id="bb-csv-summary" class="text-xs text-gray-400 font-mono">No file loaded</span>
+                            <label class="inline-flex items-center gap-1.5 text-[11px] text-gray-300 cursor-pointer select-none" title="Automatically save keyword rules for merchants you categorize manually">
+                                <input type="checkbox" id="bb-csv-auto-learn-rules" checked class="accent-amber-500 cursor-pointer">
+                                <span>Remember manual rules</span>
+                            </label>
+                        </div>
                         <div class="flex items-center gap-2">
                             <button type="button" onclick="closeCsvImportModal()" class="px-3 py-1.5 rounded bg-gray-700 hover:bg-gray-600 text-xs text-gray-200 font-medium">Cancel</button>
                             <button type="button" id="bb-csv-import-btn" onclick="commitCsvImport()" disabled class="px-3.5 py-1.5 rounded bg-teal-600 hover:bg-teal-500 disabled:opacity-40 disabled:cursor-not-allowed text-xs text-white font-semibold transition">Import Selected</button>
@@ -2098,11 +2107,143 @@
         window.renderCsvPreview();
     };
 
+    function extractRuleKeyword(name) {
+        let cleaned = String(name || '')
+            .replace(/^(?:tst\*|sq\s*\*|sp\s*\*|pos\s+debit\s+|debit\s+card\s+purchase\s+|ach\s+|paypal\s*\*)/i, '')
+            .replace(/#\s*\d+/g, ' ')
+            .replace(/\b\d{3,}\b/g, ' ')
+            .replace(/[^a-zA-Z0-9\s&'-]/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+        const words = cleaned.split(' ').filter(w => w.length >= 2);
+        return words.slice(0, 2).join(' ').toUpperCase();
+    }
+
     window.setCsvRowCategory = function (idx, val) {
         csvImportState.rowCategories[idx] = val;
-        if (csvImportState.rowAutoMeta[idx]) {
-            csvImportState.rowAutoMeta[idx] = { ...csvImportState.rowAutoMeta[idx], manual: true };
+        csvImportState.rowAutoMeta[idx] = { ...(csvImportState.rowAutoMeta[idx] || {}), manual: true };
+
+        // Propagate to other rows in the same statement with the same merchant key
+        const mapped = getMappedCsvRows();
+        const current = mapped.find(m => m.idx === idx);
+        if (current) {
+            const mk = normalizeMerchantKey(current.name);
+            if (mk.length >= 4) {
+                let propagated = 0;
+                mapped.forEach(other => {
+                    if (other.idx === idx || csvImportState.rowAutoMeta[other.idx]?.manual) return;
+                    if (normalizeMerchantKey(other.name) === mk) {
+                        csvImportState.rowCategories[other.idx] = val;
+                        csvImportState.rowAutoMeta[other.idx] = { source: 'Matched same merchant', tag: '' };
+                        propagated++;
+                    }
+                });
+                if (propagated > 0) {
+                    window.renderCsvPreview();
+                    if (typeof showToast === 'function') {
+                        showToast(`Applied "${val}" to ${propagated + 1} matching rows`, 'info');
+                    }
+                }
+            }
         }
+    };
+
+    window.saveRuleFromImportRow = async function (idx) {
+        const mapped = getMappedCsvRows();
+        const row = mapped.find(m => m.idx === idx);
+        if (!row) return;
+        const defaultCat = document.getElementById('bb-csv-default-cat')?.value || 'other';
+        const category = csvImportState.rowCategories[idx] || defaultCat;
+        const keyword = extractRuleKeyword(row.name);
+        if (!keyword || keyword.length < 3) {
+            if (typeof showToast === 'function') showToast('Could not extract a merchant keyword from this row.', 'info');
+            return;
+        }
+        const rules = getCategoryRules().filter(r => String(r.keyword || '').toLowerCase() !== keyword.toLowerCase());
+        rules.push({ keyword, category, tag: '' });
+        await saveCategoryRules(rules);
+        renderCategoryRulesList();
+        renderSettingsCategoryRules();
+        applyAutoCategorizationToImport();
+        window.renderCsvPreview();
+        if (typeof showToast === 'function') showToast(`Saved rule "${keyword}" → ${category}`, 'success');
+    };
+
+    const STARTER_CATEGORY_RULES = [
+        { keyword: 'COSTCO', category: 'need', tag: '#groceries' },
+        { keyword: 'TRADER JOE', category: 'need', tag: '#groceries' },
+        { keyword: 'KROGER', category: 'need', tag: '#groceries' },
+        { keyword: 'WHOLE FOODS', category: 'need', tag: '#groceries' },
+        { keyword: 'WALMART', category: 'need', tag: '' },
+        { keyword: 'SHELL', category: 'need', tag: '#fuel' },
+        { keyword: 'EXXON', category: 'need', tag: '#fuel' },
+        { keyword: 'CHEVRON', category: 'need', tag: '#fuel' },
+        { keyword: 'CVS', category: 'need', tag: '#pharmacy' },
+        { keyword: 'WALGREENS', category: 'need', tag: '#pharmacy' },
+        { keyword: 'STARBUCKS', category: 'want', tag: '#coffee' },
+        { keyword: 'DOORDASH', category: 'want', tag: '#dining' },
+        { keyword: 'UBER EATS', category: 'want', tag: '#dining' },
+        { keyword: 'NETFLIX', category: 'want', tag: '#streaming' },
+        { keyword: 'SPOTIFY', category: 'want', tag: '#streaming' },
+        { keyword: 'STEAM', category: 'want', tag: '#gaming' },
+    ];
+
+    window.addStarterCategoryRules = async function () {
+        const existing = getCategoryRules();
+        const existingSet = new Set(existing.map(r => String(r.keyword || '').toLowerCase()));
+        let added = 0;
+        const merged = [...existing];
+        STARTER_CATEGORY_RULES.forEach(rule => {
+            if (!existingSet.has(rule.keyword.toLowerCase())) {
+                merged.push({ ...rule });
+                existingSet.add(rule.keyword.toLowerCase());
+                added++;
+            }
+        });
+        await saveCategoryRules(merged);
+        renderCategoryRulesList();
+        renderSettingsCategoryRules();
+        if (csvImportState.mode) {
+            applyAutoCategorizationToImport();
+            window.renderCsvPreview();
+        }
+        if (typeof showToast === 'function') {
+            showToast(added > 0 ? `Added ${added} starter merchant rules` : 'All starter rules are already present', added > 0 ? 'success' : 'info');
+        }
+    };
+
+    window.renderSettingsCategoryRules = function () {
+        const el = document.getElementById('bb-settings-cat-rules-list');
+        if (!el) return;
+        const rules = getCategoryRules();
+        if (rules.length === 0) {
+            el.innerHTML = `<span class="text-[11px] text-gray-500">No merchant rules yet. Add one above or click + Starter Presets.</span>`;
+            return;
+        }
+        el.innerHTML = rules.map((r, i) => `
+            <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-gray-900 border border-gray-700 text-[11px] text-gray-200">
+                <span class="font-mono text-brand-300">${escapeHtml(r.keyword)}</span>
+                <span class="text-gray-500">→</span>
+                <span class="capitalize">${escapeHtml(r.category)}</span>
+                ${r.tag ? `<span class="font-mono text-[10px] text-teal-400">${escapeHtml(r.tag)}</span>` : ''}
+                <button type="button" onclick="deleteCategoryRule(${i})" class="text-gray-500 hover:text-rose-400 pl-0.5" title="Remove rule">×</button>
+            </span>
+        `).join('');
+    };
+
+    window.addCategoryRuleFromSettings = async function () {
+        const kwEl = document.getElementById('bb-settings-rule-keyword');
+        const catEl = document.getElementById('bb-settings-rule-category');
+        const keyword = (kwEl?.value || '').trim().toUpperCase();
+        if (!keyword) return;
+        const category = catEl?.value || 'want';
+        const rules = getCategoryRules().filter(r => String(r.keyword || '').toLowerCase() !== keyword.toLowerCase());
+        rules.push({ keyword, category, tag: '' });
+        await saveCategoryRules(rules);
+        if (kwEl) kwEl.value = '';
+        renderCategoryRulesList();
+        renderSettingsCategoryRules();
+        if (typeof showToast === 'function') showToast(`Saved rule "${keyword}" → ${category}`, 'success');
     };
 
     function getCategoryRules() {
@@ -2208,6 +2349,7 @@
         if (kwEl) kwEl.value = '';
         if (tagEl) tagEl.value = '';
         renderCategoryRulesList();
+        renderSettingsCategoryRules();
         applyAutoCategorizationToImport();
         window.renderCsvPreview();
         if (typeof showToast === 'function') showToast(`Saved rule "${keyword}" → ${category}`, 'success');
@@ -2218,6 +2360,7 @@
         rules.splice(idx, 1);
         await saveCategoryRules(rules);
         renderCategoryRulesList();
+        renderSettingsCategoryRules();
         csvImportState.rowCategories = {};
         csvImportState.rowAutoMeta = {};
         applyAutoCategorizationToImport();
@@ -2267,6 +2410,7 @@
         let selSum = 0;
         let dupCount = 0;
         let checkedDupCount = 0;
+        let autoCount = 0;
 
         tbody.innerHTML = visible.map(m => {
             const checked = csvImportState.selected.has(m.idx);
@@ -2284,9 +2428,11 @@
                 ? `<span class="inline-flex items-center gap-1 ml-1.5 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/40 shrink-0" title="${escapeHtml(dupTip)}">⚠ Duplicate</span>`
                 : '';
             const autoMeta = csvImportState.rowAutoMeta[m.idx];
+            if (autoMeta && !autoMeta.manual) autoCount++;
             const autoPill = (autoMeta && !autoMeta.manual)
                 ? `<span class="text-[9px] text-brand-300 ml-1 shrink-0" title="${escapeHtml(autoMeta.source)}">✦</span>`
                 : '';
+            const ruleBtn = `<button type="button" onclick="saveRuleFromImportRow(${m.idx})" class="ml-1 px-1 py-0.5 rounded text-[10px] text-gray-500 hover:text-amber-300 hover:bg-gray-800 shrink-0 transition" title="Save keyword rule for this merchant">★</button>`;
             return `
                 <tr class="${isDup ? 'bg-amber-500/10 hover:bg-amber-500/15' : 'hover:bg-gray-900/60'}">
                     <td class="p-2"><input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleCsvRow(${m.idx}, this.checked)" class="accent-amber-500 cursor-pointer"></td>
@@ -2305,7 +2451,7 @@
                                 <option value="debt" ${rowCat === 'debt' ? 'selected' : ''}>Debt</option>
                                 <option value="other" ${rowCat === 'other' ? 'selected' : ''}>Other</option>
                             </select>
-                            ${autoPill}
+                            ${autoPill}${ruleBtn}
                         </div>
                     </td>
                     <td class="p-2 font-mono text-right whitespace-nowrap ${m.amount < 0 ? 'text-emerald-400' : 'text-teal-400'}">${fmt(m.amount)}</td>
@@ -2325,7 +2471,8 @@
             }
         }
 
-        if (summary) summary.textContent = `${selCount} of ${visible.length} rows selected · Total ${fmt(selSum)}`;
+        const autoSuffix = autoCount > 0 ? ` · ✦ ${autoCount} auto-categorized` : '';
+        if (summary) summary.textContent = `${selCount} of ${visible.length} rows selected${autoSuffix} · Total ${fmt(selSum)}`;
         if (btn) {
             btn.disabled = selCount === 0;
             btn.textContent = `Import ${selCount} Purchase${selCount === 1 ? '' : 's'}`;
@@ -2348,26 +2495,49 @@
     window.commitCsvImport = function () {
         if (typeof purchasesData === 'undefined') return;
         const defaultCat = document.getElementById('bb-csv-default-cat')?.value || 'other';
+        const rememberRules = Boolean(document.getElementById('bb-csv-auto-learn-rules')?.checked);
         const srcTag = csvImportState.mode === 'pdf' ? '#pdf-import' : '#csv-import';
         const srcLabel = csvImportState.mode === 'pdf' ? 'PDF' : 'CSV';
-        const toAdd = getMappedCsvRows()
-            .filter(m => !m.skipped && csvImportState.selected.has(m.idx))
-            .map((m, i) => {
-                const tags = [srcTag];
-                const ruleTag = csvImportState.rowAutoMeta[m.idx]?.tag;
-                if (ruleTag && !tags.includes(ruleTag)) tags.push(ruleTag);
-                return {
-                    id: `pur_${Date.now()}_${i}`,
-                    name: m.name,
-                    category: csvImportState.rowCategories[m.idx] || defaultCat,
-                    orderNumber: '',
-                    purchasePrice: Math.abs(m.amount),
-                    orderDate: m.date,
-                    imageUrls: [],
-                    tags
-                };
-            });
+        const selectedMapped = getMappedCsvRows().filter(m => !m.skipped && csvImportState.selected.has(m.idx));
+        const toAdd = selectedMapped.map((m, i) => {
+            const tags = [srcTag];
+            const ruleTag = csvImportState.rowAutoMeta[m.idx]?.tag;
+            if (ruleTag && !tags.includes(ruleTag)) tags.push(ruleTag);
+            return {
+                id: `pur_${Date.now()}_${i}`,
+                name: m.name,
+                category: csvImportState.rowCategories[m.idx] || defaultCat,
+                orderNumber: '',
+                purchasePrice: Math.abs(m.amount),
+                orderDate: m.date,
+                imageUrls: [],
+                tags
+            };
+        });
         if (toAdd.length === 0) return;
+
+        // Auto-save persistent keyword rules for manually categorized rows
+        if (rememberRules) {
+            const rules = [...getCategoryRules()];
+            let learnedCount = 0;
+            selectedMapped.forEach(m => {
+                if (!csvImportState.rowAutoMeta[m.idx]?.manual) return;
+                const cat = csvImportState.rowCategories[m.idx];
+                if (!cat || cat === 'other') return;
+                const kw = extractRuleKeyword(m.name);
+                if (!kw || kw.length < 3) return;
+                const existingIdx = rules.findIndex(r => String(r.keyword || '').toLowerCase() === kw.toLowerCase());
+                if (existingIdx >= 0) {
+                    rules[existingIdx] = { ...rules[existingIdx], category: cat };
+                } else {
+                    rules.push({ keyword: kw, category: cat, tag: '' });
+                    learnedCount++;
+                }
+            });
+            if (learnedCount > 0 || selectedMapped.some(m => csvImportState.rowAutoMeta[m.idx]?.manual)) {
+                saveCategoryRules(rules).then(() => renderSettingsCategoryRules());
+            }
+        }
         const addedIds = new Set(toAdd.map(x => x.id));
         const totalImported = toAdd.reduce((s, x) => s + (Number(x.purchasePrice) || 0), 0);
         const histEntry = {
@@ -2725,6 +2895,53 @@
             }
         } catch (_) {}
         populatePrefsUI(p);
+        renderSettingsCategoryRules();
+        if (typeof window.loadLaunchAtStartupPref === 'function') {
+            await window.loadLaunchAtStartupPref();
+        }
+    };
+
+    window.loadLaunchAtStartupPref = async function () {
+        try {
+            if (!window.__TAURI__ || !window.__TAURI__.core) return;
+            const res = await window.__TAURI__.core.invoke('get_launch_at_startup');
+            const chk = document.getElementById('pref-launch-at-startup');
+            const minChk = document.getElementById('pref-start-minimized');
+            const minWrap = document.getElementById('pref-start-minimized-wrap');
+            if (chk) chk.checked = Boolean(res && res.enabled);
+            if (minChk) {
+                minChk.checked = res && typeof res.startMinimized === 'boolean' ? res.startMinimized : true;
+                minChk.disabled = !(res && res.enabled);
+            }
+            if (minWrap) minWrap.classList.toggle('opacity-50', !(res && res.enabled));
+        } catch (_) {}
+    };
+
+    window.saveLaunchAtStartupPref = async function () {
+        const chk = document.getElementById('pref-launch-at-startup');
+        const minChk = document.getElementById('pref-start-minimized');
+        const minWrap = document.getElementById('pref-start-minimized-wrap');
+        const enabled = Boolean(chk && chk.checked);
+        const startMinimized = Boolean(minChk ? minChk.checked : true);
+        if (minChk) minChk.disabled = !enabled;
+        if (minWrap) minWrap.classList.toggle('opacity-50', !enabled);
+        try {
+            if (!window.__TAURI__ || !window.__TAURI__.core) return;
+            await window.__TAURI__.core.invoke('set_launch_at_startup', {
+                enabled,
+                startMinimized
+            });
+            if (typeof showToast === 'function') {
+                showToast(
+                    enabled
+                        ? (startMinimized ? 'BetterBudget will start minimized to tray on Windows login' : 'BetterBudget will launch on Windows login')
+                        : 'Removed BetterBudget from Windows startup',
+                    'success'
+                );
+            }
+        } catch (err) {
+            if (typeof showToast === 'function') showToast('Startup setting error: ' + err, 'error');
+        }
     };
 
     window.saveAppPreferencesFromUI = async function () {

@@ -335,6 +335,15 @@
         }
     };
 
+    // Listen for System Tray -> "Lock App" menu action
+    try {
+        if (window.__TAURI__ && window.__TAURI__.event && typeof window.__TAURI__.event.listen === 'function') {
+            window.__TAURI__.event.listen('bb-tray-lock', () => {
+                if (typeof logoutApp === 'function') logoutApp();
+            });
+        }
+    } catch (_) {}
+
     // --- ASSET & PURCHASE PHOTO GALLERIES + MULTI-IMAGE ALBUM POPUP + ARROW-KEY LIGHTBOX ---
     let galleryImages = [];
     let lightboxSources = [];

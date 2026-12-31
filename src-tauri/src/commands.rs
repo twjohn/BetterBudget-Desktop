@@ -1209,6 +1209,156 @@ pub fn save_app_settings(state: State<'_, AppState>, settings: Value) -> Result<
     Ok(json!({ "status": "ok" }))
 }
 
+fn format_startup_command(exe_path: &str, start_minimized: bool) -> String {
+    if start_minimized {
+        format!("\"{exe_path}\" --minimized")
+    } else {
+        format!("\"{exe_path}\"")
+    }
+}
+
+fn parse_startup_minimized(cmd: &str) -> bool {
+    cmd.split_whitespace().any(|tok| tok == "--minimized")
+}
+
+#[tauri::command]
+pub fn get_launch_at_startup() -> Result<Value, String> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::core::w;
+        use windows::Win32::System::Registry::{
+            RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+            REG_VALUE_TYPE,
+        };
+        let mut hkey = HKEY::default();
+        let opened = unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+                0,
+                KEY_READ,
+                &mut hkey,
+            )
+        };
+        if opened.is_err() {
+            return Ok(json!({ "enabled": false, "startMinimized": true }));
+        }
+        let mut buf_size: u32 = 0;
+        let mut val_type = REG_VALUE_TYPE::default();
+        let probe = unsafe {
+            RegQueryValueExW(
+                hkey,
+                w!("BetterBudget"),
+                None,
+                Some(&mut val_type),
+                None,
+                Some(&mut buf_size),
+            )
+        };
+        if probe.is_err() || buf_size == 0 {
+            unsafe {
+                let _ = RegCloseKey(hkey);
+            }
+            return Ok(json!({ "enabled": false, "startMinimized": true }));
+        }
+        let mut raw = vec![0u8; buf_size as usize];
+        let read = unsafe {
+            RegQueryValueExW(
+                hkey,
+                w!("BetterBudget"),
+                None,
+                Some(&mut val_type),
+                Some(raw.as_mut_ptr()),
+                Some(&mut buf_size),
+            )
+        };
+        unsafe {
+            let _ = RegCloseKey(hkey);
+        }
+        if read.is_err() {
+            return Ok(json!({ "enabled": false, "startMinimized": true }));
+        }
+        let wide: Vec<u16> = raw
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .take_while(|&ch| ch != 0)
+            .collect();
+        let cmd = String::from_utf16_lossy(&wide);
+        let start_minimized = parse_startup_minimized(&cmd);
+        return Ok(json!({ "enabled": !cmd.trim().is_empty(), "startMinimized": start_minimized }));
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(json!({ "enabled": false, "startMinimized": true }))
+    }
+}
+
+#[tauri::command]
+pub fn set_launch_at_startup(enabled: bool, start_minimized: bool) -> Result<Value, String> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::core::w;
+        use windows::Win32::System::Registry::{
+            RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+            KEY_WRITE, REG_SZ,
+        };
+        let mut hkey = HKEY::default();
+        let opened = unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+                0,
+                KEY_WRITE,
+                &mut hkey,
+            )
+        };
+        if let Err(e) = opened.ok() {
+            return Err(format!("Could not open Windows Startup registry key: {e}"));
+        }
+        let result = if enabled {
+            let exe = std::env::current_exe()
+                .map_err(|e| format!("Could not resolve executable path: {e}"))?;
+            let exe_str = exe.to_string_lossy().to_string();
+            let cmd = format_startup_command(&exe_str, start_minimized);
+            let wide: Vec<u16> = cmd.encode_utf16().chain(std::iter::once(0)).collect();
+            let bytes: &[u8] =
+                unsafe { std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2) };
+            unsafe { RegSetValueExW(hkey, w!("BetterBudget"), 0, REG_SZ, Some(bytes)) }
+                .ok()
+                .map_err(|e| format!("Failed to write startup entry: {e}"))
+        } else {
+            let _ = unsafe { RegDeleteValueW(hkey, w!("BetterBudget")) };
+            Ok(())
+        };
+        unsafe {
+            let _ = RegCloseKey(hkey);
+        }
+        result?;
+        return Ok(json!({ "status": "ok", "enabled": enabled, "startMinimized": start_minimized }));
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (enabled, start_minimized);
+        Err("Windows startup registration is only supported on Windows.".to_string())
+    }
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    #[test]
+    fn test_startup_command_formatting_and_parsing() {
+        let min_cmd = format_startup_command("C:\\Apps\\BetterBudget.exe", true);
+        assert_eq!(min_cmd, "\"C:\\Apps\\BetterBudget.exe\" --minimized");
+        assert!(parse_startup_minimized(&min_cmd));
+
+        let normal_cmd = format_startup_command("C:\\Apps\\BetterBudget.exe", false);
+        assert_eq!(normal_cmd, "\"C:\\Apps\\BetterBudget.exe\"");
+        assert!(!parse_startup_minimized(&normal_cmd));
+    }
+}
+
 #[tauri::command]
 pub fn create_local_snapshot_now(state: State<'_, AppState>) -> Result<Value, String> {
     let profile = state.storage.get_active_profile();

@@ -22,9 +22,47 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 static SHOULD_QUIT: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_os = "windows")]
+struct SingleInstanceGuard(windows::Win32::Foundation::HANDLE);
+
+#[cfg(target_os = "windows")]
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = windows::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn acquire_single_instance_or_focus_existing() -> Option<SingleInstanceGuard> {
+    use windows::core::w;
+    use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows::Win32::System::Threading::CreateMutexW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+    };
+
+    unsafe {
+        let handle = CreateMutexW(None, true, w!("Local\\BetterBudgetDesktopSingleInstance")).ok()?;
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let _ = windows::Win32::Foundation::CloseHandle(handle);
+            if let Ok(hwnd) = FindWindowW(None, w!("BetterBudget")) {
+                if !hwnd.0.is_null() {
+                    let _ = ShowWindow(hwnd, SW_SHOW);
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                    let _ = SetForegroundWindow(hwnd);
+                }
+            }
+            return None;
+        }
+        Some(SingleInstanceGuard(handle))
+    }
+}
 
 fn show_main_window(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
@@ -77,6 +115,13 @@ fn guess_mime(path: &std::path::Path) -> &'static str {
 }
 
 fn main() {
+    #[cfg(target_os = "windows")]
+    let _single_instance_guard = match acquire_single_instance_or_focus_existing() {
+        Some(guard) => guard,
+        None => return,
+    };
+
+    let start_minimized = std::env::args().any(|a| a == "--minimized");
     let app_state = AppState::new();
     let data_dir_for_setup = app_state.storage.data_dir.clone();
     let pd_settings = app_state.storage.data_dir.join("photo_drop_settings.json");
@@ -106,6 +151,10 @@ fn main() {
                             let _ = win.maximize();
                         }
                     }
+                }
+                if !start_minimized {
+                    let _ = win.show();
+                    let _ = win.set_focus();
                 }
 
                 let win_clone = win.clone();
@@ -152,11 +201,12 @@ fn main() {
                 });
             }
 
-            // 1b. System tray icon (left-click restores window; right-click opens Open / Quit menu)
+            // 1b. System tray icon (left-click restores window; right-click opens Open / Lock / Quit menu)
             let show_item = MenuItem::with_id(app, "tray_show", "Open BetterBudget", true, None::<&str>)?;
+            let lock_item = MenuItem::with_id(app, "tray_lock", "Lock App", true, None::<&str>)?;
             let sep_item = PredefinedMenuItem::separator(app)?;
             let quit_item = MenuItem::with_id(app, "tray_quit", "Quit BetterBudget", true, None::<&str>)?;
-            let tray_menu = Menu::with_items(app, &[&show_item, &sep_item, &quit_item])?;
+            let tray_menu = Menu::with_items(app, &[&show_item, &lock_item, &sep_item, &quit_item])?;
 
             let mut tray_builder = TrayIconBuilder::with_id("main-tray")
                 .menu(&tray_menu)
@@ -164,6 +214,9 @@ fn main() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "tray_show" => show_main_window(app),
+                    "tray_lock" => {
+                        let _ = app.emit("bb-tray-lock", ());
+                    }
                     "tray_quit" => {
                         SHOULD_QUIT.store(true, Ordering::SeqCst);
                         app.exit(0);
@@ -321,6 +374,8 @@ fn main() {
             commands::delete_pdf_template,
             commands::get_app_settings,
             commands::save_app_settings,
+            commands::get_launch_at_startup,
+            commands::set_launch_at_startup,
             commands::create_local_snapshot_now,
             commands::open_data_folder,
             commands::get_storage_diagnostics,
