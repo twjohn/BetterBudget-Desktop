@@ -1418,7 +1418,7 @@
     }
 
     window.switchSettingsTab = function (tabName) {
-        const tabs = ['general', 'security', 'sync'];
+        const tabs = ['general', 'appearance', 'imports', 'security', 'sync'];
         tabs.forEach(t => {
             const panel = document.getElementById(`stab-panel-${t}`);
             const btn = document.getElementById(`stab-btn-${t}`);
@@ -1432,13 +1432,15 @@
                 );
             }
         });
-        if (tabName === 'security' && typeof loadInlineSessions === 'function') {
-            loadInlineSessions();
+        if (tabName === 'imports') {
+            if (typeof loadSettingsPdfTemplates === 'function') loadSettingsPdfTemplates();
+            if (typeof renderSettingsCategoryRules === 'function') renderSettingsCategoryRules();
+            if (typeof loadTaxDocsInfo === 'function') loadTaxDocsInfo();
         }
         if (tabName === 'sync') {
             if (typeof loadLocalSnapshots === 'function') loadLocalSnapshots();
             if (typeof loadStorageDiagnostics === 'function') loadStorageDiagnostics();
-            if (typeof loadSettingsPdfTemplates === 'function') loadSettingsPdfTemplates();
+            if (typeof refreshBackupHealth === 'function') refreshBackupHealth(false);
         }
     };
 

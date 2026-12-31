@@ -1150,11 +1150,17 @@
                                         <button type="button" id="stab-btn-general" onclick="switchSettingsTab('general')" class="settings-subtab-btn px-3 py-1.5 text-xs font-semibold rounded transition bg-brand-600 text-white shadow-sm">
                                             General
                                         </button>
+                                        <button type="button" id="stab-btn-appearance" onclick="switchSettingsTab('appearance')" class="settings-subtab-btn px-3 py-1.5 text-xs font-semibold rounded transition text-gray-400 hover:text-gray-200 hover:bg-gray-800">
+                                            Appearance
+                                        </button>
+                                        <button type="button" id="stab-btn-imports" onclick="switchSettingsTab('imports')" class="settings-subtab-btn px-3 py-1.5 text-xs font-semibold rounded transition text-gray-400 hover:text-gray-200 hover:bg-gray-800">
+                                            Imports &amp; Folders
+                                        </button>
                                         <button type="button" id="stab-btn-security" onclick="switchSettingsTab('security')" class="settings-subtab-btn px-3 py-1.5 text-xs font-semibold rounded transition text-gray-400 hover:text-gray-200 hover:bg-gray-800">
                                             Security
                                         </button>
                                         <button type="button" id="stab-btn-sync" onclick="switchSettingsTab('sync')" class="settings-subtab-btn px-3 py-1.5 text-xs font-semibold rounded transition text-gray-400 hover:text-gray-200 hover:bg-gray-800">
-                                            Sync & Backup
+                                            Sync &amp; Backups
                                         </button>
                                     </div>
                                 </div>
@@ -1163,7 +1169,7 @@
                                 <div id="bb-update-status-box" class="mb-5 flex flex-wrap items-center justify-between gap-3 text-[11px] bg-gray-900/70 border border-gray-700/70 rounded-lg px-3.5 py-2.5">
                                     <div class="flex flex-wrap items-center gap-2.5 min-w-0">
                                         <span id="bb-update-status-dot" class="w-2 h-2 rounded-full bg-gray-500 shrink-0"></span>
-                                        <span id="bb-app-version-label" class="text-[11px] font-mono font-bold text-brand-300 bg-brand-500/10 border border-brand-500/25 px-1.5 py-0.5 rounded shrink-0">v0.14.3</span>
+                                        <span id="bb-app-version-label" class="text-[11px] font-mono font-bold text-brand-300 bg-brand-500/10 border border-brand-500/25 px-1.5 py-0.5 rounded shrink-0">v0.14.4</span>
                                         <span id="bb-update-status-text" class="font-mono text-gray-300 truncate">Checking update status...</span>
                                         <span id="bb-update-checked-at" class="text-[10px] font-mono text-gray-500 shrink-0"></span>
                                     </div>
@@ -1209,56 +1215,6 @@
                                             </div>
                                         </div>
 
-                                        <!-- Photo Drop Settings -->
-                                        <div class="bg-gray-800/50 p-4 rounded-lg border border-gray-700 space-y-3">
-                                            <h3 class="text-sm font-bold text-brand-400 uppercase tracking-wider border-b border-gray-700/50 pb-1.5">Photo Drop</h3>
-                                            <div>
-                                                <label class="text-[10px] text-gray-400 font-semibold uppercase tracking-wider block mb-1">Save Folder</label>
-                                                <div id="settings-pd-dir" class="text-[11px] font-mono text-gray-200 bg-gray-900/70 border border-gray-700/70 rounded px-2.5 py-2 truncate">
-                                                    Loading...
-                                                </div>
-                                            </div>
-                                            <p class="text-[11px] text-gray-400 leading-relaxed">
-                                                Local-network photo receiver. Only validated image files (up to 50 MB) are accepted, and the listener closes immediately when the Photo Drop window is closed.
-                                            </p>
-                                            <div class="flex flex-wrap items-center gap-2 pt-1">
-                                                <button onclick="openPhoneDropModal()" class="bg-brand-600 hover:bg-brand-500 text-white text-xs font-bold py-1.5 px-3 rounded transition shadow-sm">
-                                                    Open Photo Drop
-                                                </button>
-                                                <button onclick="pdChooseFolder()" class="bg-gray-900 hover:bg-gray-700 text-gray-300 border border-gray-700 text-xs font-semibold py-1.5 px-3 rounded transition">
-                                                    Change Folder
-                                                </button>
-                                                <button onclick="pdOpenFolder()" class="bg-gray-900 hover:bg-gray-700 text-gray-300 border border-gray-700 text-xs font-semibold py-1.5 px-3 rounded transition">
-                                                    Open Folder
-                                                </button>
-                                            </div>
-                                        </div>
-
-                                        <!-- Tax Documents Directory Settings -->
-                                        <div class="bg-gray-800/50 p-4 rounded-lg border border-gray-700 space-y-3">
-                                            <h3 class="text-sm font-bold text-amber-400 uppercase tracking-wider border-b border-gray-700/50 pb-1.5">Tax Documents Vault</h3>
-                                            <div>
-                                                <label class="text-[10px] text-gray-400 font-semibold uppercase tracking-wider block mb-1">Tax Documents Folder</label>
-                                                <div id="settings-tax-docs-dir" class="text-[11px] font-mono text-gray-200 bg-gray-900/70 border border-gray-700/70 rounded px-2.5 py-2 truncate">
-                                                    Not configured yet
-                                                </div>
-                                            </div>
-                                            <p class="text-[11px] text-gray-400 leading-relaxed">
-                                                Point to a local folder for your W-2s, 1099s, and 5498s. Documents placed through BetterBudget are organized automatically into per-year subfolders (e.g. <span class="font-mono text-gray-300">2026/</span>) and stay 100% local.
-                                            </p>
-                                            <div class="flex flex-wrap items-center gap-2 pt-1">
-                                                <button onclick="openTaxDocsModal()" class="bg-amber-600/80 hover:bg-amber-500 text-white text-xs font-bold py-1.5 px-3 rounded transition shadow-sm">
-                                                    Manage Tax Docs
-                                                </button>
-                                                <button onclick="taxDocsChooseFolder()" class="bg-gray-900 hover:bg-gray-700 text-gray-300 border border-gray-700 text-xs font-semibold py-1.5 px-3 rounded transition">
-                                                    Choose Folder
-                                                </button>
-                                                <button onclick="taxDocsOpenFolder()" class="bg-gray-900 hover:bg-gray-700 text-gray-300 border border-gray-700 text-xs font-semibold py-1.5 px-3 rounded transition">
-                                                    Open Folder
-                                                </button>
-                                            </div>
-                                        </div>
-
                                         <!-- Desktop & System Tray Settings -->
                                         <div class="bg-gray-800/50 p-4 rounded-lg border border-gray-700 space-y-3">
                                             <h3 class="text-sm font-bold text-brand-400 uppercase tracking-wider border-b border-gray-700/50 pb-1.5">Desktop &amp; System Tray</h3>
@@ -1276,89 +1232,8 @@
                                         </div>
                                     </div>
 
-                                    <!-- Right Col: Appearance & Formatting/Planning Defaults -->
+                                    <!-- Right Col: Formatting & Planning Defaults -->
                                     <div class="flex flex-col space-y-5">
-                                        <!-- Appearance & Theme -->
-                                        <div class="bg-gray-800/50 p-4 rounded-lg border border-gray-700 space-y-4">
-                                        <h3 class="text-sm font-bold text-brand-400 uppercase tracking-wider border-b border-gray-700/50 pb-1.5">Appearance & Themes</h3>
-                                        <div class="space-y-4">
-                                            <!-- Curated Theme Swatch Gallery -->
-                                            <div class="space-y-2">
-                                                <label class="text-[10px] text-gray-400 font-semibold uppercase tracking-wider block">Theme Palette</label>
-                                                <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                                                    <button type="button" data-theme-choice="dark" onclick="setThemeMode('dark', true)" class="bb-theme-card flex items-center gap-2.5 p-2 rounded bg-gray-900/70 border border-gray-700 hover:border-brand-400 transition text-left">
-                                                        <span class="flex -space-x-1 shrink-0"><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#0C0C0B"></i><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#191815"></i><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#C49C58"></i></span>
-                                                        <span class="min-w-0"><span class="block text-[11px] font-semibold text-gray-200 truncate">Obsidian Gold</span><span class="block text-[9px] text-gray-500">Dark</span></span>
-                                                    </button>
-                                                    <button type="button" data-theme-choice="nordic" onclick="setThemeMode('nordic', true)" class="bb-theme-card flex items-center gap-2.5 p-2 rounded bg-gray-900/70 border border-gray-700 hover:border-brand-400 transition text-left">
-                                                        <span class="flex -space-x-1 shrink-0"><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#171C26"></i><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#252D3B"></i><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#6FAED1"></i></span>
-                                                        <span class="min-w-0"><span class="block text-[11px] font-semibold text-gray-200 truncate">Nordic Slate</span><span class="block text-[9px] text-gray-500">Dark</span></span>
-                                                    </button>
-                                                    <button type="button" data-theme-choice="forest" onclick="setThemeMode('forest', true)" class="bb-theme-card flex items-center gap-2.5 p-2 rounded bg-gray-900/70 border border-gray-700 hover:border-brand-400 transition text-left">
-                                                        <span class="flex -space-x-1 shrink-0"><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#0B1310"></i><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#16241E"></i><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#52B788"></i></span>
-                                                        <span class="min-w-0"><span class="block text-[11px] font-semibold text-gray-200 truncate">Pine & Brass</span><span class="block text-[9px] text-gray-500">Dark</span></span>
-                                                    </button>
-                                                    <button type="button" data-theme-choice="midnight" onclick="setThemeMode('midnight', true)" class="bb-theme-card flex items-center gap-2.5 p-2 rounded bg-gray-900/70 border border-gray-700 hover:border-brand-400 transition text-left">
-                                                        <span class="flex -space-x-1 shrink-0"><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#100E18"></i><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#1F1B2E"></i><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#A78BFA"></i></span>
-                                                        <span class="min-w-0"><span class="block text-[11px] font-semibold text-gray-200 truncate">Midnight Plum</span><span class="block text-[9px] text-gray-500">Dark</span></span>
-                                                    </button>
-                                                    <button type="button" data-theme-choice="terminal" onclick="setThemeMode('terminal', true)" class="bb-theme-card flex items-center gap-2.5 p-2 rounded bg-gray-900/70 border border-gray-700 hover:border-brand-400 transition text-left">
-                                                        <span class="flex -space-x-1 shrink-0"><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#050505"></i><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#171717"></i><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#F59E0B"></i></span>
-                                                        <span class="min-w-0"><span class="block text-[11px] font-semibold text-gray-200 truncate">Terminal Amber</span><span class="block text-[9px] text-gray-500">OLED</span></span>
-                                                    </button>
-                                                    <button type="button" data-theme-choice="light" onclick="setThemeMode('light', true)" class="bb-theme-card flex items-center gap-2.5 p-2 rounded bg-gray-900/70 border border-gray-700 hover:border-brand-400 transition text-left">
-                                                        <span class="flex -space-x-1 shrink-0"><i class="w-3.5 h-3.5 rounded-full border border-black/15" style="background:#F2EEE5"></i><i class="w-3.5 h-3.5 rounded-full border border-black/15" style="background:#FDFCF9"></i><i class="w-3.5 h-3.5 rounded-full border border-black/15" style="background:#A47B36"></i></span>
-                                                        <span class="min-w-0"><span class="block text-[11px] font-semibold text-gray-200 truncate">Archival Paper</span><span class="block text-[9px] text-gray-500">Light</span></span>
-                                                    </button>
-                                                    <button type="button" data-theme-choice="matcha" onclick="setThemeMode('matcha', true)" class="bb-theme-card flex items-center gap-2.5 p-2 rounded bg-gray-900/70 border border-gray-700 hover:border-brand-400 transition text-left">
-                                                        <span class="flex -space-x-1 shrink-0"><i class="w-3.5 h-3.5 rounded-full border border-black/15" style="background:#EAF0E9"></i><i class="w-3.5 h-3.5 rounded-full border border-black/15" style="background:#FAFCF9"></i><i class="w-3.5 h-3.5 rounded-full border border-black/15" style="background:#2F7A57"></i></span>
-                                                        <span class="min-w-0"><span class="block text-[11px] font-semibold text-gray-200 truncate">Matcha Cream</span><span class="block text-[9px] text-gray-500">Light</span></span>
-                                                    </button>
-                                                    <button type="button" data-theme-choice="slate-light" onclick="setThemeMode('slate-light', true)" class="bb-theme-card flex items-center gap-2.5 p-2 rounded bg-gray-900/70 border border-gray-700 hover:border-brand-400 transition text-left">
-                                                        <span class="flex -space-x-1 shrink-0"><i class="w-3.5 h-3.5 rounded-full border border-black/15" style="background:#EAEEF4"></i><i class="w-3.5 h-3.5 rounded-full border border-black/15" style="background:#FFFFFF"></i><i class="w-3.5 h-3.5 rounded-full border border-black/15" style="background:#3B6FD8"></i></span>
-                                                        <span class="min-w-0"><span class="block text-[11px] font-semibold text-gray-200 truncate">Swiss Studio</span><span class="block text-[9px] text-gray-500">Light</span></span>
-                                                    </button>
-                                                    <button type="button" data-theme-choice="system" onclick="setThemeMode('system', false)" class="bb-theme-card flex items-center gap-2.5 p-2 rounded bg-gray-900/70 border border-gray-700 hover:border-brand-400 transition text-left">
-                                                        <span class="flex -space-x-1 shrink-0"><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#0C0C0B"></i><i class="w-3.5 h-3.5 rounded-full border border-black/15" style="background:#F2EEE5"></i></span>
-                                                        <span class="min-w-0"><span class="block text-[11px] font-semibold text-gray-200 truncate">System Auto</span><span class="block text-[9px] text-gray-500">OS Match</span></span>
-                                                    </button>
-                                                </div>
-                                            </div>
-
-                                            <!-- Accent Override, Row Density & Default Landing Tab -->
-                                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-3 border-t border-gray-700/50 items-end">
-                                                <div class="space-y-1.5">
-                                                    <label class="text-[10px] text-gray-400 font-semibold uppercase tracking-wider block">Accent Override</label>
-                                                    <div class="flex items-center space-x-2">
-                                                        <input type="color" id="accent-color-picker" onchange="setAccentColor(this.value)" value="#c49c58" class="w-9 h-8 bg-gray-900 border border-gray-700 rounded cursor-pointer p-0.5">
-                                                        <span id="accent-hex-label" class="text-xs font-mono text-gray-400">#c49c58</span>
-                                                    </div>
-                                                </div>
-
-                                                <div class="space-y-1.5">
-                                                    <label class="text-[10px] text-gray-400 font-semibold uppercase tracking-wider block">Row Density</label>
-                                                    <div class="inline-flex items-center bg-gray-900 p-0.5 rounded-lg border border-gray-700 w-full">
-                                                        <button type="button" id="density-btn-comfortable" onclick="setRowDensity('comfortable')" class="flex-1 px-2 py-1 text-[11px] font-semibold rounded transition bg-brand-600 text-white">Comfortable</button>
-                                                        <button type="button" id="density-btn-compact" onclick="setRowDensity('compact')" class="flex-1 px-2 py-1 text-[11px] font-semibold rounded transition text-gray-400 hover:text-gray-200">Compact</button>
-                                                    </div>
-                                                </div>
-
-                                                <div class="space-y-1.5">
-                                                    <label class="text-[10px] text-gray-400 font-semibold uppercase tracking-wider block">Default Landing Tab</label>
-                                                    <select id="default-tab-select" onchange="setDefaultTab(this.value)" class="w-full bg-gray-900 border border-gray-700 rounded py-1.5 px-2.5 text-xs text-white outline-none focus:border-brand-500 cursor-pointer">
-                                                        <option value="all">View All Modules</option>
-                                                        <option value="overview">Overview Dashboard</option>
-                                                        <option value="income-contrib">Income & Contributions</option>
-                                                        <option value="expenses">Itemized Expenses</option>
-                                                        <option value="purchases">Purchase Tracker</option>
-                                                        <option value="accounts">Account Balances</option>
-                                                        <option value="creditcards">Credit Cards & Loans</option>
-                                                        <option value="assets">Physical Assets</option>
-                                                    </select>
-                                                </div>
-                                            </div>
-                                        </div>
-                                        </div>
 
                                         <!-- Formatting & Planning Defaults (#3 & #4) -->
                                         <div class="bg-gray-800/50 p-4 rounded-lg border border-gray-700 space-y-3.5">
@@ -1424,7 +1299,167 @@
                                                 </div>
                                             </div>
                                         </div>
+                                    </div>
+                                </div>
 
+                                <!-- TAB 2: APPEARANCE & LAYOUT -->
+                                <div id="stab-panel-appearance" class="settings-subtab-panel hidden grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+                                    <!-- Left Col: Theme Palette, Accent & Density -->
+                                    <div class="flex flex-col space-y-5">
+                                        <div class="bg-gray-800/50 p-4 rounded-lg border border-gray-700 space-y-4">
+                                            <h3 class="text-sm font-bold text-brand-400 uppercase tracking-wider border-b border-gray-700/50 pb-1.5">Appearance &amp; Themes</h3>
+                                            <div class="space-y-4">
+                                                <!-- Curated Theme Swatch Gallery -->
+                                                <div class="space-y-2">
+                                                    <label class="text-[10px] text-gray-400 font-semibold uppercase tracking-wider block">Theme Palette</label>
+                                                    <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                                                        <button type="button" data-theme-choice="dark" onclick="setThemeMode('dark', true)" class="bb-theme-card flex items-center gap-2.5 p-2 rounded bg-gray-900/70 border border-gray-700 hover:border-brand-400 transition text-left">
+                                                            <span class="flex -space-x-1 shrink-0"><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#0C0C0B"></i><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#191815"></i><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#C49C58"></i></span>
+                                                            <span class="min-w-0"><span class="block text-[11px] font-semibold text-gray-200 truncate">Obsidian Gold</span><span class="block text-[9px] text-gray-500">Dark</span></span>
+                                                        </button>
+                                                        <button type="button" data-theme-choice="nordic" onclick="setThemeMode('nordic', true)" class="bb-theme-card flex items-center gap-2.5 p-2 rounded bg-gray-900/70 border border-gray-700 hover:border-brand-400 transition text-left">
+                                                            <span class="flex -space-x-1 shrink-0"><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#171C26"></i><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#252D3B"></i><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#6FAED1"></i></span>
+                                                            <span class="min-w-0"><span class="block text-[11px] font-semibold text-gray-200 truncate">Nordic Slate</span><span class="block text-[9px] text-gray-500">Dark</span></span>
+                                                        </button>
+                                                        <button type="button" data-theme-choice="forest" onclick="setThemeMode('forest', true)" class="bb-theme-card flex items-center gap-2.5 p-2 rounded bg-gray-900/70 border border-gray-700 hover:border-brand-400 transition text-left">
+                                                            <span class="flex -space-x-1 shrink-0"><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#0B1310"></i><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#16241E"></i><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#52B788"></i></span>
+                                                            <span class="min-w-0"><span class="block text-[11px] font-semibold text-gray-200 truncate">Pine &amp; Brass</span><span class="block text-[9px] text-gray-500">Dark</span></span>
+                                                        </button>
+                                                        <button type="button" data-theme-choice="midnight" onclick="setThemeMode('midnight', true)" class="bb-theme-card flex items-center gap-2.5 p-2 rounded bg-gray-900/70 border border-gray-700 hover:border-brand-400 transition text-left">
+                                                            <span class="flex -space-x-1 shrink-0"><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#100E18"></i><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#1F1B2E"></i><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#A78BFA"></i></span>
+                                                            <span class="min-w-0"><span class="block text-[11px] font-semibold text-gray-200 truncate">Midnight Plum</span><span class="block text-[9px] text-gray-500">Dark</span></span>
+                                                        </button>
+                                                        <button type="button" data-theme-choice="terminal" onclick="setThemeMode('terminal', true)" class="bb-theme-card flex items-center gap-2.5 p-2 rounded bg-gray-900/70 border border-gray-700 hover:border-brand-400 transition text-left">
+                                                            <span class="flex -space-x-1 shrink-0"><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#050505"></i><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#171717"></i><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#F59E0B"></i></span>
+                                                            <span class="min-w-0"><span class="block text-[11px] font-semibold text-gray-200 truncate">Terminal Amber</span><span class="block text-[9px] text-gray-500">OLED</span></span>
+                                                        </button>
+                                                        <button type="button" data-theme-choice="light" onclick="setThemeMode('light', true)" class="bb-theme-card flex items-center gap-2.5 p-2 rounded bg-gray-900/70 border border-gray-700 hover:border-brand-400 transition text-left">
+                                                            <span class="flex -space-x-1 shrink-0"><i class="w-3.5 h-3.5 rounded-full border border-black/15" style="background:#F2EEE5"></i><i class="w-3.5 h-3.5 rounded-full border border-black/15" style="background:#FDFCF9"></i><i class="w-3.5 h-3.5 rounded-full border border-black/15" style="background:#A47B36"></i></span>
+                                                            <span class="min-w-0"><span class="block text-[11px] font-semibold text-gray-200 truncate">Archival Paper</span><span class="block text-[9px] text-gray-500">Light</span></span>
+                                                        </button>
+                                                        <button type="button" data-theme-choice="matcha" onclick="setThemeMode('matcha', true)" class="bb-theme-card flex items-center gap-2.5 p-2 rounded bg-gray-900/70 border border-gray-700 hover:border-brand-400 transition text-left">
+                                                            <span class="flex -space-x-1 shrink-0"><i class="w-3.5 h-3.5 rounded-full border border-black/15" style="background:#EAF0E9"></i><i class="w-3.5 h-3.5 rounded-full border border-black/15" style="background:#FAFCF9"></i><i class="w-3.5 h-3.5 rounded-full border border-black/15" style="background:#2F7A57"></i></span>
+                                                            <span class="min-w-0"><span class="block text-[11px] font-semibold text-gray-200 truncate">Matcha Cream</span><span class="block text-[9px] text-gray-500">Light</span></span>
+                                                        </button>
+                                                        <button type="button" data-theme-choice="slate-light" onclick="setThemeMode('slate-light', true)" class="bb-theme-card flex items-center gap-2.5 p-2 rounded bg-gray-900/70 border border-gray-700 hover:border-brand-400 transition text-left">
+                                                            <span class="flex -space-x-1 shrink-0"><i class="w-3.5 h-3.5 rounded-full border border-black/15" style="background:#EAEEF4"></i><i class="w-3.5 h-3.5 rounded-full border border-black/15" style="background:#FFFFFF"></i><i class="w-3.5 h-3.5 rounded-full border border-black/15" style="background:#3B6FD8"></i></span>
+                                                            <span class="min-w-0"><span class="block text-[11px] font-semibold text-gray-200 truncate">Swiss Studio</span><span class="block text-[9px] text-gray-500">Light</span></span>
+                                                        </button>
+                                                        <button type="button" data-theme-choice="system" onclick="setThemeMode('system', false)" class="bb-theme-card flex items-center gap-2.5 p-2 rounded bg-gray-900/70 border border-gray-700 hover:border-brand-400 transition text-left">
+                                                            <span class="flex -space-x-1 shrink-0"><i class="w-3.5 h-3.5 rounded-full border border-white/20" style="background:#0C0C0B"></i><i class="w-3.5 h-3.5 rounded-full border border-black/15" style="background:#F2EEE5"></i></span>
+                                                            <span class="min-w-0"><span class="block text-[11px] font-semibold text-gray-200 truncate">System Auto</span><span class="block text-[9px] text-gray-500">OS Match</span></span>
+                                                        </button>
+                                                    </div>
+                                                </div>
+
+                                                <!-- Accent Override & Row Density -->
+                                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-gray-700/50 items-end">
+                                                    <div class="space-y-1.5">
+                                                        <label class="text-[10px] text-gray-400 font-semibold uppercase tracking-wider block">Accent Override</label>
+                                                        <div class="flex items-center space-x-2">
+                                                            <input type="color" id="accent-color-picker" onchange="setAccentColor(this.value)" value="#c49c58" class="w-9 h-8 bg-gray-900 border border-gray-700 rounded cursor-pointer p-0.5">
+                                                            <span id="accent-hex-label" class="text-xs font-mono text-gray-400">#c49c58</span>
+                                                        </div>
+                                                    </div>
+
+                                                    <div class="space-y-1.5">
+                                                        <label class="text-[10px] text-gray-400 font-semibold uppercase tracking-wider block">Row Density</label>
+                                                        <div class="inline-flex items-center bg-gray-900 p-0.5 rounded-lg border border-gray-700 w-full">
+                                                            <button type="button" id="density-btn-comfortable" onclick="setRowDensity('comfortable')" class="flex-1 px-2 py-1 text-[11px] font-semibold rounded transition bg-brand-600 text-white">Comfortable</button>
+                                                            <button type="button" id="density-btn-compact" onclick="setRowDensity('compact')" class="flex-1 px-2 py-1 text-[11px] font-semibold rounded transition text-gray-400 hover:text-gray-200">Compact</button>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <!-- Right Col: Workspace & Overview Layout -->
+                                    <div class="flex flex-col space-y-5">
+                                        <div class="bg-gray-800/50 p-4 rounded-lg border border-gray-700 space-y-4">
+                                            <h3 class="text-sm font-bold text-brand-400 uppercase tracking-wider border-b border-gray-700/50 pb-1.5">Workspace &amp; Overview Layout</h3>
+                                            <div class="space-y-1.5">
+                                                <label class="text-[10px] text-gray-400 font-semibold uppercase tracking-wider block">Default Landing Tab</label>
+                                                <select id="default-tab-select" onchange="setDefaultTab(this.value)" class="w-full bg-gray-900 border border-gray-700 rounded py-1.5 px-2.5 text-xs text-white outline-none focus:border-brand-500 cursor-pointer">
+                                                    <option value="all">View All Modules</option>
+                                                    <option value="overview">Overview Dashboard</option>
+                                                    <option value="income-contrib">Income &amp; Contributions</option>
+                                                    <option value="expenses">Itemized Expenses</option>
+                                                    <option value="purchases">Purchase Tracker</option>
+                                                    <option value="accounts">Account Balances</option>
+                                                    <option value="creditcards">Credit Cards &amp; Loans</option>
+                                                    <option value="assets">Physical Assets</option>
+                                                </select>
+                                            </div>
+                                            <div class="pt-3 border-t border-gray-700/50 space-y-2">
+                                                <p class="text-[11px] text-gray-400 leading-relaxed">
+                                                    Show, hide, or reorder the cards displayed on your Overview dashboard (Net Worth Hero, Cash Flow &amp; Balance Sheet, Retirement Projections).
+                                                </p>
+                                                <button type="button" onclick="openOverviewCustomizer()" class="px-3 py-1.5 rounded bg-brand-600/20 hover:bg-brand-600/35 text-brand-300 border border-brand-500/30 text-xs font-semibold transition">
+                                                    Customize Overview Widgets
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- TAB 3: IMPORTS & FOLDERS -->
+                                <div id="stab-panel-imports" class="settings-subtab-panel hidden grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+                                    <!-- Left Col: Local Folders (Photo Drop + Tax Documents Vault) -->
+                                    <div class="flex flex-col space-y-5">
+                                        <!-- Photo Drop Settings -->
+                                        <div class="bg-gray-800/50 p-4 rounded-lg border border-gray-700 space-y-3">
+                                            <h3 class="text-sm font-bold text-brand-400 uppercase tracking-wider border-b border-gray-700/50 pb-1.5">Photo Drop</h3>
+                                            <div>
+                                                <label class="text-[10px] text-gray-400 font-semibold uppercase tracking-wider block mb-1">Save Folder</label>
+                                                <div id="settings-pd-dir" class="text-[11px] font-mono text-gray-200 bg-gray-900/70 border border-gray-700/70 rounded px-2.5 py-2 truncate">
+                                                    Loading...
+                                                </div>
+                                            </div>
+                                            <p class="text-[11px] text-gray-400 leading-relaxed">
+                                                Local-network photo receiver. Only validated image files (up to 50 MB) are accepted, and the listener closes immediately when the Photo Drop window is closed.
+                                            </p>
+                                            <div class="flex flex-wrap items-center gap-2 pt-1">
+                                                <button onclick="openPhoneDropModal()" class="bg-brand-600 hover:bg-brand-500 text-white text-xs font-bold py-1.5 px-3 rounded transition shadow-sm">
+                                                    Open Photo Drop
+                                                </button>
+                                                <button onclick="pdChooseFolder()" class="bg-gray-900 hover:bg-gray-700 text-gray-300 border border-gray-700 text-xs font-semibold py-1.5 px-3 rounded transition">
+                                                    Change Folder
+                                                </button>
+                                                <button onclick="pdOpenFolder()" class="bg-gray-900 hover:bg-gray-700 text-gray-300 border border-gray-700 text-xs font-semibold py-1.5 px-3 rounded transition">
+                                                    Open Folder
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        <!-- Tax Documents Directory Settings -->
+                                        <div class="bg-gray-800/50 p-4 rounded-lg border border-gray-700 space-y-3">
+                                            <h3 class="text-sm font-bold text-amber-400 uppercase tracking-wider border-b border-gray-700/50 pb-1.5">Tax Documents Vault</h3>
+                                            <div>
+                                                <label class="text-[10px] text-gray-400 font-semibold uppercase tracking-wider block mb-1">Tax Documents Folder</label>
+                                                <div id="settings-tax-docs-dir" class="text-[11px] font-mono text-gray-200 bg-gray-900/70 border border-gray-700/70 rounded px-2.5 py-2 truncate">
+                                                    Not configured yet
+                                                </div>
+                                            </div>
+                                            <p class="text-[11px] text-gray-400 leading-relaxed">
+                                                Point to a local folder for your W-2s, 1099s, and 5498s. Documents placed through BetterBudget are organized automatically into per-year subfolders (e.g. <span class="font-mono text-gray-300">2026/</span>) and stay 100% local.
+                                            </p>
+                                            <div class="flex flex-wrap items-center gap-2 pt-1">
+                                                <button onclick="openTaxDocsModal()" class="bg-amber-600/80 hover:bg-amber-500 text-white text-xs font-bold py-1.5 px-3 rounded transition shadow-sm">
+                                                    Manage Tax Docs
+                                                </button>
+                                                <button onclick="taxDocsChooseFolder()" class="bg-gray-900 hover:bg-gray-700 text-gray-300 border border-gray-700 text-xs font-semibold py-1.5 px-3 rounded transition">
+                                                    Choose Folder
+                                                </button>
+                                                <button onclick="taxDocsOpenFolder()" class="bg-gray-900 hover:bg-gray-700 text-gray-300 border border-gray-700 text-xs font-semibold py-1.5 px-3 rounded transition">
+                                                    Open Folder
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <!-- Right Col: Statement Parsers & Auto-Categorization Rules -->
+                                    <div class="flex flex-col space-y-5">
                                         <!-- Saved Bank PDF Formats Manager -->
                                         <div class="bg-gray-800/50 p-4 rounded-lg border border-gray-700 space-y-2.5">
                                             <div class="flex items-center justify-between border-b border-gray-700/50 pb-1.5">
@@ -1456,17 +1491,47 @@
                                     </div>
                                 </div>
 
-                                <!-- TAB 2: SECURITY & SESSIONS -->
+                                <!-- TAB 4: SECURITY -->
                                 <div id="stab-panel-security" class="settings-subtab-panel hidden grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
                                     <!-- Hidden honeypot fields to trap aggressive auto-fillers -->
                                     <input type="text" style="display:none" autocomplete="username">
                                     <input type="password" style="display:none" autocomplete="current-password">
 
-                                    <!-- Left Col: Master Password + 2FA -->
+                                    <!-- Left Col: Windows Hello & Auto-Lock (Primary) -->
+                                    <div class="bg-gray-800/50 p-4 rounded-lg border border-gray-700 space-y-5">
+                                        <h3 class="text-sm font-bold text-brand-400 uppercase tracking-wider border-b border-gray-700/50 pb-1.5 flex items-center justify-between">
+                                            <span>Windows Hello &amp; Auto-Lock</span>
+                                            <span class="text-[10px] font-mono text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-2 py-0.5 rounded normal-case font-semibold">Active</span>
+                                        </h3>
+
+                                        <div class="space-y-2">
+                                            <p class="text-[11px] text-gray-300 leading-relaxed">
+                                                BetterBudget uses native <span class="font-semibold text-white">Windows Hello</span> (PIN, fingerprint, face, or Windows password) to unlock the app.
+                                            </p>
+                                            <button type="button" onclick="logoutApp()" class="bg-gray-900 hover:bg-gray-700 text-gray-200 border border-gray-700 text-xs font-semibold py-1.5 px-3 rounded transition">
+                                                Lock App Now
+                                            </button>
+                                        </div>
+
+                                        <!-- Auto-Lock Timer -->
+                                        <div class="space-y-1.5 pt-3 border-t border-gray-700/50">
+                                            <label class="text-[10px] text-gray-400 font-semibold uppercase tracking-wider block">Auto-Lock Timer</label>
+                                            <select id="auto-lock-select" onchange="setAutoLockTimer(this.value)" class="w-full bg-gray-900 border border-gray-700 rounded py-1.5 px-2.5 text-xs text-white outline-none focus:border-brand-500 cursor-pointer">
+                                                <option value="0">Disabled (Never)</option>
+                                                <option value="5">5 Minutes</option>
+                                                <option value="15">15 Minutes</option>
+                                                <option value="30">30 Minutes</option>
+                                                <option value="60">1 Hour</option>
+                                            </select>
+                                            <p class="text-[10px] text-gray-500">Automatically locks the app after inactivity and requires Windows Hello / PIN to unlock.</p>
+                                        </div>
+                                    </div>
+
+                                    <!-- Right Col: Legacy Master Password + 2FA -->
                                     <div class="flex flex-col space-y-5">
                                         <div class="bg-gray-800/50 p-4 rounded-lg border border-gray-700 space-y-3.5">
-                                            <h3 class="text-sm font-bold text-brand-400 uppercase tracking-wider border-b border-gray-700/50 pb-1.5 flex items-center justify-between">
-                                                <span>Master Password</span>
+                                            <h3 class="text-sm font-bold text-gray-300 uppercase tracking-wider border-b border-gray-700/50 pb-1.5 flex items-center justify-between">
+                                                <span>Legacy Master Password</span>
                                                 <span class="text-[10px] text-gray-500 normal-case font-normal">Argon2id</span>
                                             </h3>
                                             <div class="space-y-3">
@@ -1492,7 +1557,7 @@
 
                                         <!-- 2FA Settings -->
                                         <div class="bg-gray-800/50 p-4 rounded-lg border border-gray-700 space-y-3">
-                                            <h3 class="text-sm font-bold text-brand-400 uppercase tracking-wider border-b border-gray-700/50 pb-1.5 flex items-center justify-between">
+                                            <h3 class="text-sm font-bold text-gray-300 uppercase tracking-wider border-b border-gray-700/50 pb-1.5 flex items-center justify-between">
                                                 <span>Two-Factor Authentication</span>
                                                 <span class="text-[10px] text-gray-500 normal-case font-normal">Windows Credential Manager</span>
                                             </h3>
@@ -1503,36 +1568,6 @@
                                                 </div>
                                                 <button id="btn-toggle-2fa" onclick="initiate2FASetup()" class="bg-gray-700 hover:bg-gray-600 text-white text-xs font-bold py-1.5 px-3 rounded transition shadow-sm">Enable 2FA</button>
                                             </div>
-                                        </div>
-                                    </div>
-
-                                    <!-- Right Col: Windows Hello & Auto-Lock -->
-                                    <div class="bg-gray-800/50 p-4 rounded-lg border border-gray-700 space-y-5">
-                                        <h3 class="text-sm font-bold text-brand-400 uppercase tracking-wider border-b border-gray-700/50 pb-1.5 flex items-center justify-between">
-                                            <span>Windows Hello & Auto-Lock</span>
-                                            <span class="text-[10px] font-mono text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-2 py-0.5 rounded normal-case font-semibold">Active</span>
-                                        </h3>
-
-                                        <div class="space-y-2">
-                                            <p class="text-[11px] text-gray-300 leading-relaxed">
-                                                BetterBudget uses native <span class="font-semibold text-white">Windows Hello</span> (PIN, fingerprint, face, or Windows password) to unlock the app.
-                                            </p>
-                                            <button type="button" onclick="logoutApp()" class="bg-gray-900 hover:bg-gray-700 text-gray-200 border border-gray-700 text-xs font-semibold py-1.5 px-3 rounded transition">
-                                                Lock App Now
-                                            </button>
-                                        </div>
-
-                                        <!-- Auto-Lock Timer -->
-                                        <div class="space-y-1.5 pt-3 border-t border-gray-700/50">
-                                            <label class="text-[10px] text-gray-400 font-semibold uppercase tracking-wider block">Auto-Lock Timer</label>
-                                            <select id="auto-lock-select" onchange="setAutoLockTimer(this.value)" class="w-full bg-gray-900 border border-gray-700 rounded py-1.5 px-2.5 text-xs text-white outline-none focus:border-brand-500 cursor-pointer">
-                                                <option value="0">Disabled (Never)</option>
-                                                <option value="5">5 Minutes</option>
-                                                <option value="15">15 Minutes</option>
-                                                <option value="30">30 Minutes</option>
-                                                <option value="60">1 Hour</option>
-                                            </select>
-                                            <p class="text-[10px] text-gray-500">Automatically locks the app after inactivity and requires Windows Hello / PIN to unlock.</p>
                                         </div>
                                     </div>
                                 </div>
