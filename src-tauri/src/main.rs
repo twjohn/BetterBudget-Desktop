@@ -19,7 +19,20 @@ use phone_drop::PhoneDropState;
 use std::fs;
 use std::io::Cursor;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::Manager;
+
+static SHOULD_QUIT: AtomicBool = AtomicBool::new(false);
+
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
 
 pub fn get_or_create_thumbnail(file_path: &Path) -> Option<Vec<u8>> {
     let parent = file_path.parent()?;
@@ -128,8 +141,55 @@ fn main() {
                             let _ = fs::write(&save_path, s);
                         }
                     }
+
+                    // Minimize to system tray on close instead of terminating the app
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        if !SHOULD_QUIT.load(Ordering::SeqCst) {
+                            api.prevent_close();
+                            let _ = win_clone.hide();
+                        }
+                    }
                 });
             }
+
+            // 1b. System tray icon (left-click restores window; right-click opens Open / Quit menu)
+            let show_item = MenuItem::with_id(app, "tray_show", "Open BetterBudget", true, None::<&str>)?;
+            let sep_item = PredefinedMenuItem::separator(app)?;
+            let quit_item = MenuItem::with_id(app, "tray_quit", "Quit BetterBudget", true, None::<&str>)?;
+            let tray_menu = Menu::with_items(app, &[&show_item, &sep_item, &quit_item])?;
+
+            let mut tray_builder = TrayIconBuilder::with_id("main-tray")
+                .menu(&tray_menu)
+                .tooltip("BetterBudget")
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "tray_show" => show_main_window(app),
+                    "tray_quit" => {
+                        SHOULD_QUIT.store(true, Ordering::SeqCst);
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if matches!(
+                        event,
+                        TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        } | TrayIconEvent::DoubleClick {
+                            button: MouseButton::Left,
+                            ..
+                        }
+                    ) {
+                        show_main_window(tray.app_handle());
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+            let _tray = tray_builder.build(app)?;
 
             // 2. Gentle background thumbnail pre-warmer so Photo Gallery & Reports are always instant
             let warm_dir = data_dir_for_setup.clone();
