@@ -1163,7 +1163,7 @@
                                 <div id="bb-update-status-box" class="mb-5 flex flex-wrap items-center justify-between gap-3 text-[11px] bg-gray-900/70 border border-gray-700/70 rounded-lg px-3.5 py-2.5">
                                     <div class="flex flex-wrap items-center gap-2.5 min-w-0">
                                         <span id="bb-update-status-dot" class="w-2 h-2 rounded-full bg-gray-500 shrink-0"></span>
-                                        <span id="bb-app-version-label" class="text-[11px] font-mono font-bold text-brand-300 bg-brand-500/10 border border-brand-500/25 px-1.5 py-0.5 rounded shrink-0">v0.14.2</span>
+                                        <span id="bb-app-version-label" class="text-[11px] font-mono font-bold text-brand-300 bg-brand-500/10 border border-brand-500/25 px-1.5 py-0.5 rounded shrink-0">v0.14.3</span>
                                         <span id="bb-update-status-text" class="font-mono text-gray-300 truncate">Checking update status...</span>
                                         <span id="bb-update-checked-at" class="text-[10px] font-mono text-gray-500 shrink-0"></span>
                                     </div>
@@ -1424,6 +1424,35 @@
                                                 </div>
                                             </div>
                                         </div>
+
+                                        <!-- Saved Bank PDF Formats Manager -->
+                                        <div class="bg-gray-800/50 p-4 rounded-lg border border-gray-700 space-y-2.5">
+                                            <div class="flex items-center justify-between border-b border-gray-700/50 pb-1.5">
+                                                <h3 class="text-sm font-bold text-gray-300 uppercase tracking-wider">Saved Bank PDF Formats</h3>
+                                                <button type="button" onclick="loadSettingsPdfTemplates()" class="text-[10px] text-brand-400 hover:text-brand-300">Refresh</button>
+                                            </div>
+                                            <div id="bb-settings-pdf-templates-list" class="space-y-1.5 text-xs text-gray-400">Loading...</div>
+                                        </div>
+
+                                        <!-- Merchant Auto-Categorization Rules Manager -->
+                                        <div class="bg-gray-800/50 p-4 rounded-lg border border-gray-700 space-y-2.5">
+                                            <div class="flex items-center justify-between gap-2 border-b border-gray-700/50 pb-1.5">
+                                                <h3 class="text-sm font-bold text-gray-300 uppercase tracking-wider">Merchant Import Rules</h3>
+                                                <button type="button" onclick="addStarterCategoryRules()" class="text-[10px] px-2 py-0.5 rounded bg-brand-600/20 hover:bg-brand-600/35 text-brand-300 border border-brand-500/30 font-semibold transition">+ Starter Presets</button>
+                                            </div>
+                                            <p class="text-[11px] text-gray-400">Keywords automatically pre-fill the Category dropdown when importing PDF or CSV statements.</p>
+                                            <div class="grid grid-cols-1 sm:grid-cols-[1fr_92px_auto] gap-1.5 items-center">
+                                                <input type="text" id="bb-settings-rule-keyword" placeholder="Keyword (e.g. COSTCO, SHELL)" class="bg-gray-900 border border-gray-700 rounded px-2 py-1 text-xs text-white font-mono">
+                                                <select id="bb-settings-rule-category" class="bg-gray-900 border border-gray-700 rounded px-1.5 py-1 text-xs text-white">
+                                                    <option value="need">Need</option>
+                                                    <option value="want" selected>Want</option>
+                                                    <option value="debt">Debt</option>
+                                                    <option value="other">Other</option>
+                                                </select>
+                                                <button type="button" onclick="addCategoryRuleFromSettings()" class="px-2.5 py-1 rounded bg-brand-600 hover:bg-brand-500 text-xs text-white font-semibold transition">Add</button>
+                                            </div>
+                                            <div id="bb-settings-cat-rules-list" class="flex flex-wrap gap-1.5 pt-1"></div>
+                                        </div>
                                     </div>
                                 </div>
 
@@ -1611,35 +1640,6 @@
                                                     <button type="button" onclick="createSnapshotNow()" class="px-2.5 py-1 rounded bg-gray-900 hover:bg-gray-700 border border-gray-700 text-[11px] text-brand-300 font-semibold transition">Snapshot Now</button>
                                                 </div>
                                             </div>
-                                        </div>
-
-                                        <!-- Saved Bank PDF Formats Manager (#7) -->
-                                        <div class="bg-gray-800/50 p-4 rounded-lg border border-gray-700 space-y-2.5">
-                                            <div class="flex items-center justify-between border-b border-gray-700/50 pb-1.5">
-                                                <h3 class="text-sm font-bold text-gray-300 uppercase tracking-wider">Saved Bank PDF Formats</h3>
-                                                <button type="button" onclick="loadSettingsPdfTemplates()" class="text-[10px] text-brand-400 hover:text-brand-300">Refresh</button>
-                                            </div>
-                                            <div id="bb-settings-pdf-templates-list" class="space-y-1.5 text-xs text-gray-400">Loading...</div>
-                                        </div>
-
-                                        <!-- Merchant Auto-Categorization Rules Manager -->
-                                        <div class="bg-gray-800/50 p-4 rounded-lg border border-gray-700 space-y-2.5">
-                                            <div class="flex items-center justify-between gap-2 border-b border-gray-700/50 pb-1.5">
-                                                <h3 class="text-sm font-bold text-gray-300 uppercase tracking-wider">Merchant Import Rules</h3>
-                                                <button type="button" onclick="addStarterCategoryRules()" class="text-[10px] px-2 py-0.5 rounded bg-brand-600/20 hover:bg-brand-600/35 text-brand-300 border border-brand-500/30 font-semibold transition">+ Starter Presets</button>
-                                            </div>
-                                            <p class="text-[11px] text-gray-400">Keywords automatically pre-fill the Category dropdown when importing PDF or CSV statements.</p>
-                                            <div class="grid grid-cols-1 sm:grid-cols-[1fr_92px_auto] gap-1.5 items-center">
-                                                <input type="text" id="bb-settings-rule-keyword" placeholder="Keyword (e.g. COSTCO, SHELL)" class="bg-gray-900 border border-gray-700 rounded px-2 py-1 text-xs text-white font-mono">
-                                                <select id="bb-settings-rule-category" class="bg-gray-900 border border-gray-700 rounded px-1.5 py-1 text-xs text-white">
-                                                    <option value="need">Need</option>
-                                                    <option value="want" selected>Want</option>
-                                                    <option value="debt">Debt</option>
-                                                    <option value="other">Other</option>
-                                                </select>
-                                                <button type="button" onclick="addCategoryRuleFromSettings()" class="px-2.5 py-1 rounded bg-brand-600 hover:bg-brand-500 text-xs text-white font-semibold transition">Add</button>
-                                            </div>
-                                            <div id="bb-settings-cat-rules-list" class="flex flex-wrap gap-1.5 pt-1"></div>
                                         </div>
                                     </div>
 
