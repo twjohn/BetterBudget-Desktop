@@ -821,15 +821,120 @@ pub async fn phone_drop_choose_folder(
     Ok(drop_state.snapshot())
 }
 
+#[cfg(target_os = "windows")]
+fn open_folder_on_same_monitor(hwnd_raw: isize, dir: &std::path::Path) -> Result<(), String> {
+    use std::collections::HashSet;
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetClassNameW, GetWindowRect, IsWindowVisible, SetForegroundWindow,
+        SetWindowPos, SWP_NOSIZE, SWP_SHOWWINDOW,
+    };
+
+    unsafe extern "system" fn collect_explorer(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        if IsWindowVisible(hwnd).as_bool() {
+            let mut buf = [0u16; 64];
+            let len = GetClassNameW(hwnd, &mut buf);
+            if len > 0 && String::from_utf16_lossy(&buf[..len as usize]) == "CabinetWClass" {
+                let set = &mut *(lparam.0 as *mut HashSet<isize>);
+                set.insert(hwnd.0 as isize);
+            }
+        }
+        BOOL(1)
+    }
+
+    let mut before = HashSet::<isize>::new();
+    unsafe {
+        let _ = EnumWindows(
+            Some(collect_explorer),
+            LPARAM(&mut before as *mut HashSet<isize> as isize),
+        );
+    }
+
+    std::process::Command::new("explorer")
+        .arg(dir)
+        .spawn()
+        .map_err(|e| format!("Failed to open folder: {e}"))?;
+
+    if hwnd_raw != 0 {
+        std::thread::spawn(move || {
+            let app_hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
+            let app_mon = unsafe { MonitorFromWindow(app_hwnd, MONITOR_DEFAULTTONEAREST) };
+            let mut mi = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if !unsafe { GetMonitorInfoW(app_mon, &mut mi).as_bool() } {
+                return;
+            }
+            let work = mi.rcWork;
+            for _ in 0..24 {
+                std::thread::sleep(std::time::Duration::from_millis(80));
+                let mut now = HashSet::<isize>::new();
+                unsafe {
+                    let _ = EnumWindows(
+                        Some(collect_explorer),
+                        LPARAM(&mut now as *mut HashSet<isize> as isize),
+                    );
+                }
+                if let Some(&new_raw) = now.difference(&before).next() {
+                    let exp_hwnd = HWND(new_raw as *mut std::ffi::c_void);
+                    let exp_mon = unsafe { MonitorFromWindow(exp_hwnd, MONITOR_DEFAULTTONEAREST) };
+                    if exp_mon != app_mon {
+                        let mut r = RECT::default();
+                        let (w, h) = if unsafe { GetWindowRect(exp_hwnd, &mut r).is_ok() } {
+                            ((r.right - r.left).max(400), (r.bottom - r.top).max(300))
+                        } else {
+                            (960, 640)
+                        };
+                        let x = work.left + ((work.right - work.left - w) / 2).max(24);
+                        let y = work.top + ((work.bottom - work.top - h) / 2).max(24);
+                        unsafe {
+                            let _ = SetWindowPos(
+                                exp_hwnd,
+                                HWND::default(),
+                                x,
+                                y,
+                                0,
+                                0,
+                                SWP_NOSIZE | SWP_SHOWWINDOW,
+                            );
+                        }
+                    }
+                    unsafe {
+                        let _ = SetForegroundWindow(exp_hwnd);
+                    }
+                    break;
+                }
+            }
+        });
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn open_folder_on_same_monitor(_hwnd_raw: isize, dir: &std::path::Path) -> Result<(), String> {
+    open::that(dir).map_err(|e| format!("Failed to open folder: {e}"))
+}
+
 #[tauri::command]
-pub fn phone_drop_open_folder(drop_state: State<'_, PhoneDropState>) -> Result<(), String> {
+pub fn phone_drop_open_folder(
+    window: tauri::WebviewWindow,
+    drop_state: State<'_, PhoneDropState>,
+) -> Result<(), String> {
     let dir = drop_state
         .save_dir
         .lock()
         .map(|p| p.clone())
         .map_err(|_| "Lock error".to_string())?;
     let _ = fs::create_dir_all(&dir);
-    open::that(&dir).map_err(|e| e.to_string())
+    #[cfg(target_os = "windows")]
+    let hwnd_raw = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(target_os = "windows"))]
+    let hwnd_raw: isize = { let _ = &window; 0 };
+    open_folder_on_same_monitor(hwnd_raw, &dir)
 }
 
 #[tauri::command]
@@ -1112,29 +1217,16 @@ pub fn create_local_snapshot_now(state: State<'_, AppState>) -> Result<Value, St
 }
 
 #[tauri::command]
-pub fn open_data_folder(state: State<'_, AppState>) -> Result<Value, String> {
+pub fn open_data_folder(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
     let dir = &state.storage.data_dir;
     #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("explorer")
-            .arg(dir)
-            .spawn()
-            .map_err(|e| format!("Failed to open data folder: {e}"))?;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(dir)
-            .spawn()
-            .map_err(|e| format!("Failed to open data folder: {e}"))?;
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(dir)
-            .spawn()
-            .map_err(|e| format!("Failed to open data folder: {e}"))?;
-    }
+    let hwnd_raw = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(target_os = "windows"))]
+    let hwnd_raw: isize = { let _ = &window; 0 };
+    open_folder_on_same_monitor(hwnd_raw, dir)?;
     Ok(json!({ "status": "ok" }))
 }
 
@@ -1625,6 +1717,7 @@ pub async fn tax_docs_choose_folder(
 
 #[tauri::command]
 pub fn tax_docs_open_folder(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     year: Option<String>,
 ) -> Result<(), String> {
@@ -1637,7 +1730,11 @@ pub fn tax_docs_open_folder(
         target = target.join(yr);
     }
     std::fs::create_dir_all(&target).map_err(|e| format!("Failed to create folder: {e}"))?;
-    open::that(&target).map_err(|e| format!("Failed to open folder: {e}"))
+    #[cfg(target_os = "windows")]
+    let hwnd_raw = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(target_os = "windows"))]
+    let hwnd_raw: isize = { let _ = &window; 0 };
+    open_folder_on_same_monitor(hwnd_raw, &target)
 }
 
 #[tauri::command]
