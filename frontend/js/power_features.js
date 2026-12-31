@@ -3847,10 +3847,10 @@
     let workHoursLensOn = localStorage.getItem('bb_work_hours_lens') === '1';
 
     window.getNetHourlyRate = function () {
-        const yrText = document.getElementById('year-net')?.textContent || '';
+        const yrText = document.getElementById('year-gross')?.textContent || '';
         const yrVal = parseFloat(yrText.replace(/[^0-9.\-]/g, ''));
         if (yrVal && yrVal > 0) return yrVal / 2080;
-        const moText = document.getElementById('sum-net')?.textContent || '';
+        const moText = document.getElementById('sum-gross')?.textContent || '';
         const moVal = parseFloat(moText.replace(/[^0-9.\-]/g, ''));
         if (moVal && moVal > 0) return (moVal * 12) / 2080;
         return 0;
@@ -3863,7 +3863,7 @@
         if (!amt || !rate || rate <= 0) return '';
         const hrs = amt / rate;
         const label = hrs >= 100 ? `${Math.round(hrs)}h` : `${hrs.toFixed(1)}h`;
-        return `<span class="bb-work-hrs-badge text-[10px] font-mono text-amber-300/90 bg-amber-500/10 border border-amber-500/25 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0" title="≈ ${hrs.toFixed(2)} hours of net take-home pay (@ ${fmt(rate)}/hr)">⏱ ${label}</span>`;
+        return `<span class="bb-work-hrs-badge text-[10px] font-mono text-amber-300/90 bg-amber-500/10 border border-amber-500/25 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0" title="≈ ${hrs.toFixed(2)} hours of gross pay (@ ${fmt(rate)}/hr pre-tax)">⏱ ${label}</span>`;
     };
 
     window.toggleWorkHoursLens = function (forceState) {
@@ -3881,7 +3881,7 @@
             const rate = window.getNetHourlyRate();
             showToast(
                 workHoursLensOn
-                    ? (rate > 0 ? `Hours of Work lens ON (${fmt(rate)}/hr net)` : 'Hours of Work lens ON (enter salary in Income to calculate)')
+                    ? (rate > 0 ? `Hours of Work lens ON (${fmt(rate)}/hr gross)` : 'Hours of Work lens ON (enter salary in Income to calculate)')
                     : 'Hours of Work lens OFF',
                 'info'
             );
