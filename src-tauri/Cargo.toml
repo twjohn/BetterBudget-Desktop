@@ -1,6 +1,6 @@
 [package]
 name = "betterbudget-tauri"
-version = "0.14.1"
+version = "0.14.2"
 edition = "2021"
 description = "BetterBudget native Tauri v2 desktop application"
 

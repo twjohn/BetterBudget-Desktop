@@ -10,6 +10,8 @@
         inflationRate: 2.5,
         swrRate: 4.0,
         payFreq: 'bi-weekly',
+        workHoursBasis: 'gross',
+        workHoursPerWeek: 40,
         autoDriveSync: 'close_open',
         snapshotOnClose: true,
         snapshotRetention: 5,
@@ -2876,6 +2878,8 @@
         setVal('pref-inflation-rate', p.inflationRate);
         setVal('pref-swr-rate', p.swrRate);
         setVal('pref-pay-freq', p.payFreq);
+        setVal('pref-work-hours-basis', p.workHoursBasis || 'gross');
+        setVal('pref-work-hours-week', p.workHoursPerWeek || 40);
         setVal('pref-auto-drive-sync', p.autoDriveSync);
         setChk('pref-snapshot-on-close', p.snapshotOnClose);
         setVal('pref-snapshot-retention', p.snapshotRetention);
@@ -2953,6 +2957,8 @@
             inflationRate: Math.max(0, Math.min(15, parseFloat(document.getElementById('pref-inflation-rate')?.value) || 2.5)),
             swrRate: Math.max(1, Math.min(10, parseFloat(document.getElementById('pref-swr-rate')?.value) || 4.0)),
             payFreq: document.getElementById('pref-pay-freq')?.value || 'bi-weekly',
+            workHoursBasis: document.getElementById('pref-work-hours-basis')?.value === 'net' ? 'net' : 'gross',
+            workHoursPerWeek: Math.max(1, Math.min(100, parseFloat(document.getElementById('pref-work-hours-week')?.value) || 40)),
             autoDriveSync: document.getElementById('pref-auto-drive-sync')?.value || 'close_open',
             snapshotOnClose: Boolean(document.getElementById('pref-snapshot-on-close')?.checked),
             snapshotRetention: parseInt(document.getElementById('pref-snapshot-retention')?.value, 10) || 5,
@@ -2970,6 +2976,10 @@
         if (typeof window.renderDebtPayoffPlanner === 'function') window.renderDebtPayoffPlanner();
         if (typeof window.renderSavingsGoals === 'function') window.renderSavingsGoals();
         if (typeof window.renderBudgetVsActual === 'function') window.renderBudgetVsActual();
+        if (workHoursLensOn) {
+            if (typeof renderPurchases === 'function') renderPurchases();
+            if (typeof renderLists === 'function') renderLists();
+        }
         if (typeof showToast === 'function') showToast('Preferences saved', 'success');
     };
 
@@ -3847,12 +3857,17 @@
     let workHoursLensOn = localStorage.getItem('bb_work_hours_lens') === '1';
 
     window.getNetHourlyRate = function () {
-        const yrText = document.getElementById('year-gross')?.textContent || '';
+        const p = window.getAppPrefs();
+        const isNet = p.workHoursBasis === 'net';
+        const annualHours = Math.max(1, (parseFloat(p.workHoursPerWeek) || 40)) * 52;
+        const yrElId = isNet ? 'year-net' : 'year-gross';
+        const moElId = isNet ? 'sum-net' : 'sum-gross';
+        const yrText = document.getElementById(yrElId)?.textContent || '';
         const yrVal = parseFloat(yrText.replace(/[^0-9.\-]/g, ''));
-        if (yrVal && yrVal > 0) return yrVal / 2080;
-        const moText = document.getElementById('sum-gross')?.textContent || '';
+        if (yrVal && yrVal > 0) return yrVal / annualHours;
+        const moText = document.getElementById(moElId)?.textContent || '';
         const moVal = parseFloat(moText.replace(/[^0-9.\-]/g, ''));
-        if (moVal && moVal > 0) return (moVal * 12) / 2080;
+        if (moVal && moVal > 0) return (moVal * 12) / annualHours;
         return 0;
     };
 
@@ -3861,9 +3876,11 @@
         const amt = Math.abs(parseFloat(amount) || 0);
         const rate = window.getNetHourlyRate();
         if (!amt || !rate || rate <= 0) return '';
+        const p = window.getAppPrefs();
+        const basisLabel = p.workHoursBasis === 'net' ? 'net take-home' : 'gross pre-tax';
         const hrs = amt / rate;
         const label = hrs >= 100 ? `${Math.round(hrs)}h` : `${hrs.toFixed(1)}h`;
-        return `<span class="bb-work-hrs-badge text-[10px] font-mono text-amber-300/90 bg-amber-500/10 border border-amber-500/25 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0" title="≈ ${hrs.toFixed(2)} hours of gross pay (@ ${fmt(rate)}/hr pre-tax)">⏱ ${label}</span>`;
+        return `<span class="bb-work-hrs-badge text-[10px] font-mono text-amber-300/90 bg-amber-500/10 border border-amber-500/25 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0" title="≈ ${hrs.toFixed(2)} hours of ${basisLabel} pay (@ ${fmt(rate)}/hr)">⏱ ${label}</span>`;
     };
 
     window.toggleWorkHoursLens = function (forceState) {
@@ -3879,9 +3896,11 @@
         if (typeof renderLists === 'function') renderLists();
         if (typeof forceState !== 'boolean' && typeof showToast === 'function') {
             const rate = window.getNetHourlyRate();
+            const p = window.getAppPrefs();
+            const basisShort = p.workHoursBasis === 'net' ? 'net' : 'gross';
             showToast(
                 workHoursLensOn
-                    ? (rate > 0 ? `Hours of Work lens ON (${fmt(rate)}/hr gross)` : 'Hours of Work lens ON (enter salary in Income to calculate)')
+                    ? (rate > 0 ? `Hours of Work lens ON (${fmt(rate)}/hr ${basisShort})` : 'Hours of Work lens ON (enter salary in Income to calculate)')
                     : 'Hours of Work lens OFF',
                 'info'
             );
