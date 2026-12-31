@@ -389,6 +389,17 @@ pub async fn export_file(
 
         match res {
             Ok(()) => {
+                if kind == "all" {
+                    let meta_path = storage.data_dir.join("backup_health_meta.json");
+                    let mut meta = fs::read_to_string(&meta_path)
+                        .ok()
+                        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                        .unwrap_or_else(|| json!({}));
+                    meta["lastZipExportAt"] = json!(chrono::Utc::now().to_rfc3339());
+                    if let Ok(s) = serde_json::to_string_pretty(&meta) {
+                        let _ = fs::write(&meta_path, s);
+                    }
+                }
                 emit_prog(
                     false,
                     1,
@@ -1081,6 +1092,334 @@ pub fn open_external_url(url: String) -> Result<Value, String> {
             .map_err(|e| format!("Failed to open browser: {e}"))?;
     }
     Ok(json!({ "status": "ok" }))
+}
+
+#[tauri::command]
+pub async fn export_encrypted_backup(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    passphrase: String,
+) -> Result<Value, String> {
+    if passphrase.len() < 6 {
+        return Err("Passphrase must be at least 6 characters long.".into());
+    }
+    let storage = state.storage.clone();
+    let active = storage.get_active_profile();
+    let config = storage.load_config(&active).map_err(|e| e.to_string())?;
+
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let default_name = format!("betterbudget_encrypted_{today}.bbenc");
+    let Some(handle) = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
+        .set_file_name(&default_name)
+        .add_filter("BetterBudget Encrypted Backup", &["bbenc"])
+        .save_file()
+        .await
+    else {
+        return Ok(json!({ "status": "cancelled" }));
+    };
+    let dest = handle.path().to_path_buf();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let emit_prog = |active_flag: bool, cur: usize, tot: usize, msg: &str, err: bool| {
+            let _ = app.emit(
+                "sync-progress",
+                json!({
+                    "is_active": active_flag,
+                    "title": "Encrypted Backup Export",
+                    "current": cur,
+                    "total": tot.max(1),
+                    "message": msg,
+                    "error": err,
+                    "cancellable": false,
+                    "lock_ui": false
+                }),
+            );
+        };
+
+        emit_prog(true, 0, 3, "Building profile archive...", false);
+        let tmp_zip = std::env::temp_dir().join(format!("bb_enc_{}.zip", uuid::Uuid::new_v4()));
+        let zip_res = storage
+            .export_complete_zip(&active, &config, &tmp_zip, |cur, tot, msg| {
+                emit_prog(true, cur, tot, msg, false);
+            })
+            .map_err(|e| e.to_string());
+        if let Err(e) = zip_res {
+            let _ = fs::remove_file(&tmp_zip);
+            emit_prog(false, 1, 1, &format!("Export failed: {e}"), true);
+            return Err(e);
+        }
+
+        emit_prog(true, 2, 3, "Encrypting backup with AES-256-GCM...", false);
+        let zip_bytes = match fs::read(&tmp_zip) {
+            Ok(b) => {
+                let _ = fs::remove_file(&tmp_zip);
+                b
+            }
+            Err(e) => {
+                let _ = fs::remove_file(&tmp_zip);
+                emit_prog(false, 1, 1, &format!("Read temp archive failed: {e}"), true);
+                return Err(e.to_string());
+            }
+        };
+
+        let encrypted = match crate::encrypted_backup::encrypt_bytes(&zip_bytes, &passphrase) {
+            Ok(b) => b,
+            Err(e) => {
+                emit_prog(false, 1, 1, &e, true);
+                return Err(e);
+            }
+        };
+
+        if let Err(e) = fs::write(&dest, &encrypted) {
+            emit_prog(false, 1, 1, &format!("Write failed: {e}"), true);
+            return Err(e.to_string());
+        }
+
+        let meta_path = storage.data_dir.join("backup_health_meta.json");
+        let mut meta = fs::read_to_string(&meta_path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .unwrap_or_else(|| json!({}));
+        meta["lastEncryptedExportAt"] = json!(chrono::Utc::now().to_rfc3339());
+        if let Ok(s) = serde_json::to_string_pretty(&meta) {
+            let _ = fs::write(&meta_path, s);
+        }
+
+        emit_prog(
+            false,
+            3,
+            3,
+            &format!("Encrypted backup saved ({} KB)", encrypted.len() / 1024),
+            false,
+        );
+        Ok(json!({
+            "status": "success",
+            "path": dest.to_string_lossy(),
+            "bytes": encrypted.len()
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn restore_encrypted_backup(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    passphrase: String,
+) -> Result<Value, String> {
+    if passphrase.len() < 6 {
+        return Err("Passphrase must be at least 6 characters long.".into());
+    }
+    let Some(handle) = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
+        .add_filter("BetterBudget Encrypted Backup", &["bbenc"])
+        .pick_file()
+        .await
+    else {
+        return Ok(json!({ "status": "cancelled" }));
+    };
+    let src = handle.path().to_path_buf();
+    let storage = state.storage.clone();
+    let active = storage.get_active_profile();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let blob = fs::read(&src).map_err(|e| format!("Failed to read backup file: {e}"))?;
+        let zip_bytes = crate::encrypted_backup::decrypt_bytes(&blob, &passphrase)?;
+        let tmp_zip = std::env::temp_dir().join(format!("bb_dec_{}.zip", uuid::Uuid::new_v4()));
+        fs::write(&tmp_zip, &zip_bytes).map_err(|e| e.to_string())?;
+        let res = storage.restore_from_zip(&active, &tmp_zip);
+        let _ = fs::remove_file(&tmp_zip);
+        res.map_err(|e| e.to_string())?;
+        Ok(json!({
+            "status": "success",
+            "message": "Encrypted backup decrypted and restored successfully."
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn open_item_attachment(state: State<'_, AppState>, image_url: String) -> Result<Value, String> {
+    let raw = image_url.trim();
+    let rel = raw
+        .strip_prefix("http://bbimg.localhost/")
+        .or_else(|| raw.strip_prefix("/api/images/"))
+        .unwrap_or(raw)
+        .split('?')
+        .next()
+        .unwrap_or("");
+    let decoded = urlencoding::decode(rel)
+        .map(|c| c.into_owned())
+        .unwrap_or_else(|_| rel.to_string());
+    let active = state.storage.get_active_profile();
+    let path = state.storage.resolve_image_path(&active, &decoded);
+    if !path.exists() {
+        return Err("Attachment file not found on disk.".into());
+    }
+    open::that(&path).map_err(|e| format!("Failed to open attachment: {e}"))?;
+    Ok(json!({ "status": "ok" }))
+}
+
+#[tauri::command]
+pub fn get_backup_health(state: State<'_, AppState>) -> Value {
+    let active = state.storage.get_active_profile();
+    let mut issues: Vec<String> = Vec::new();
+
+    // 1. Validate active config JSON & attachment references
+    let mut total_attachment_refs = 0usize;
+    let mut missing_attachments: Vec<String> = Vec::new();
+    let config_valid = match state.storage.load_config(&active) {
+        Ok(cfg) => {
+            let mut check_url = |u: &str| {
+                if u.trim().is_empty() {
+                    return;
+                }
+                total_attachment_refs += 1;
+                let rel = u
+                    .trim()
+                    .strip_prefix("http://bbimg.localhost/")
+                    .or_else(|| u.trim().strip_prefix("/api/images/"))
+                    .unwrap_or(u.trim())
+                    .split('?')
+                    .next()
+                    .unwrap_or("");
+                let decoded = urlencoding::decode(rel)
+                    .map(|c| c.into_owned())
+                    .unwrap_or_else(|_| rel.to_string());
+                if !state.storage.resolve_image_path(&active, &decoded).exists() {
+                    missing_attachments.push(decoded);
+                }
+            };
+            for p in &cfg.purchases {
+                for u in &p.image_urls {
+                    check_url(u);
+                }
+            }
+            for cat in &cfg.physical_assets {
+                for item in &cat.items {
+                    for u in &item.image_urls {
+                        check_url(u);
+                    }
+                }
+                for sub in &cat.subcategories {
+                    for item in &sub.items {
+                        for u in &item.image_urls {
+                            check_url(u);
+                        }
+                    }
+                }
+            }
+            true
+        }
+        Err(_) => {
+            issues.push("Active profile JSON could not be parsed.".to_string());
+            false
+        }
+    };
+
+    if !missing_attachments.is_empty() {
+        issues.push(format!(
+            "{} image/PDF attachment reference(s) missing on disk.",
+            missing_attachments.len()
+        ));
+    }
+
+    // 2. Latest local snapshot freshness & JSON readability
+    let snap_dir = state.storage.data_dir.join("snapshots");
+    let mut snaps: Vec<(std::path::PathBuf, std::time::SystemTime)> = Vec::new();
+    if let Ok(entries) = fs::read_dir(&snap_dir) {
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_file() && p.extension().and_then(|x| x.to_str()) == Some("json") {
+                if let Ok(meta) = e.metadata() {
+                    if let Ok(mod_time) = meta.modified() {
+                        snaps.push((p, mod_time));
+                    }
+                }
+            }
+        }
+    }
+    snaps.sort_by(|a, b| b.1.cmp(&a.1));
+    let snapshot_count = snaps.len();
+    let (latest_snapshot_name, latest_snapshot_age_hours, latest_snapshot_valid) =
+        if let Some((path, mtime)) = snaps.first() {
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_string();
+            let age_hrs = std::time::SystemTime::now()
+                .duration_since(*mtime)
+                .map(|d| (d.as_secs_f64() / 3600.0 * 10.0).round() / 10.0)
+                .unwrap_or(0.0);
+            let valid = fs::read_to_string(path)
+                .ok()
+                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                .is_some();
+            if !valid {
+                issues.push("Latest local snapshot JSON failed integrity check.".to_string());
+            } else if age_hrs > 168.0 {
+                issues.push("Latest local snapshot is over 7 days old.".to_string());
+            }
+            (Some(name), Some(age_hrs), valid)
+        } else {
+            issues.push("No local snapshots found yet — click Snapshot Now.".to_string());
+            (None, None, false)
+        };
+
+    // 3. Export timestamps & Drive status
+    let meta_path = state.storage.data_dir.join("backup_health_meta.json");
+    let meta = fs::read_to_string(&meta_path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .unwrap_or_else(|| json!({}));
+    let last_zip_export_at = meta
+        .get("lastZipExportAt")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let last_encrypted_export_at = meta
+        .get("lastEncryptedExportAt")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    let manifest_path = state
+        .storage
+        .data_dir
+        .join(format!("drive_manifest_{active}.json"));
+    let last_drive_sync_at = fs::metadata(&manifest_path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339());
+    let drive_connected = cloud::has_credentials(&state.storage) || last_drive_sync_at.is_some();
+
+    let overall_status = if !config_valid || !missing_attachments.is_empty() || (snapshot_count > 0 && !latest_snapshot_valid) {
+        "attention"
+    } else if !issues.is_empty() {
+        "warning"
+    } else {
+        "healthy"
+    };
+
+    json!({
+        "overallStatus": overall_status,
+        "configValid": config_valid,
+        "snapshotCount": snapshot_count,
+        "latestSnapshotName": latest_snapshot_name,
+        "latestSnapshotAgeHours": latest_snapshot_age_hours,
+        "latestSnapshotValid": latest_snapshot_valid,
+        "totalAttachmentRefs": total_attachment_refs,
+        "missingAttachmentCount": missing_attachments.len(),
+        "missingAttachments": missing_attachments.into_iter().take(10).collect::<Vec<_>>(),
+        "driveConnected": drive_connected,
+        "lastDriveSyncAt": last_drive_sync_at,
+        "lastZipExportAt": last_zip_export_at,
+        "lastEncryptedExportAt": last_encrypted_export_at,
+        "issues": issues
+    })
 }
 
 #[tauri::command]

@@ -693,6 +693,45 @@ function restoreScrollState(saved) {
     }
 }
 
+function isPdfAttachmentUrl(url) {
+    return /\.pdf(?:\?|$)/i.test(String(url || ''));
+}
+
+window.openItemAttachment = async function (url) {
+    try {
+        if (window.__TAURI__ && window.__TAURI__.core) {
+            await window.__TAURI__.core.invoke('open_item_attachment', { imageUrl: url });
+        }
+    } catch (err) {
+        if (typeof showToast === 'function') showToast('Could not open attachment: ' + err, 'error');
+    }
+};
+
+function renderAttachmentThumb(url, deleteOnClick, borderHoverClass) {
+    if (isPdfAttachmentUrl(url)) {
+        const fname = decodeURIComponent(String(url).split('/').pop().split('?')[0] || 'document.pdf');
+        const shortName = fname.length > 16 ? fname.slice(0, 13) + '…' : fname;
+        return `
+            <div class="relative group/img inline-flex flex-col items-center justify-center h-24 w-24 rounded shadow-sm border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 cursor-pointer transition p-1.5 text-center" onclick="openItemAttachment('${url}')" title="Open PDF: ${escapeHtml(fname)}">
+                <svg class="w-7 h-7 text-rose-400 mb-1 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"></path></svg>
+                <span class="text-[9px] font-bold uppercase tracking-wider text-rose-300 leading-none">PDF</span>
+                <span class="text-[9px] font-mono text-gray-300 truncate w-full mt-0.5">${escapeHtml(shortName)}</span>
+                <button type="button" onclick="event.stopPropagation(); ${deleteOnClick}" class="delete-action-btn absolute top-1 right-1 bg-red-600 hover:bg-red-700 text-white rounded-full p-1 shadow opacity-0 group-hover/img:opacity-100 transition" title="Remove PDF">
+                    <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                </button>
+            </div>
+        `;
+    }
+    return `
+        <div class="relative group/img inline-block">
+            <img data-src="${url}" loading="lazy" decoding="async" onclick="openImageViewer('${url}', { fromEl: this })" class="h-24 w-24 object-cover rounded shadow-sm border border-gray-700/50 cursor-pointer ${borderHoverClass} transition bg-gray-950" title="Click to preview">
+            <button onclick="${deleteOnClick}" class="delete-action-btn absolute top-1 right-1 bg-red-600 hover:bg-red-700 text-white rounded-full p-1 shadow opacity-0 group-hover/img:opacity-100 transition" title="Remove Image">
+                <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+            </button>
+        </div>
+    `;
+}
+
 function renderPurchases() {
     const container = document.getElementById('purchases-list');
     if(!container) return;
@@ -770,19 +809,13 @@ function renderPurchases() {
 
     filtered.forEach(p => {
         const imgCount = p.imageUrls ? p.imageUrls.length : 0;
-        const viewBtnText = imgCount > 0 ? `Images (${imgCount})` : 'Images';
+        const pdfCount = p.imageUrls ? p.imageUrls.filter(isPdfAttachmentUrl).length : 0;
+        const viewBtnText = imgCount > 0 ? (pdfCount > 0 ? `Files (${imgCount})` : `Images (${imgCount})`) : 'Files';
         const hasImagesClass = imgCount > 0 ? 'flex' : 'hidden';
 
         let imagesHtml = '';
         if (imgCount > 0) {
-            imagesHtml = p.imageUrls.map(url => `
-                <div class="relative group/img inline-block">
-                    <img data-src="${url}" loading="lazy" decoding="async" onclick="openImageViewer('${url}', { fromEl: this })" class="h-24 w-24 object-cover rounded shadow-sm border border-gray-700/50 cursor-pointer hover:border-teal-400 transition bg-gray-950" title="Click to preview">
-                    <button onclick="deletePurchaseImage('${p.id}', '${url}')" class="delete-action-btn absolute top-1 right-1 bg-red-600 hover:bg-red-700 text-white rounded-full p-1 shadow opacity-0 group-hover/img:opacity-100 transition" title="Remove Image">
-                        <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
-                    </button>
-                </div>
-            `).join('');
+            imagesHtml = p.imageUrls.map(url => renderAttachmentThumb(url, `deletePurchaseImage('${p.id}', '${url}')`, 'hover:border-teal-400')).join('');
         }
 
         const uploadDisabledStr = isBackgroundProcessActive ? 'disabled' : '';
@@ -838,11 +871,13 @@ function renderPurchases() {
                             oninput="updatePurchaseData('${p.id}', 'purchasePrice', this.value)"
                             class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-4 pr-1 text-xs text-teal-400 font-mono focus:border-brand-500 outline-none" placeholder="0.00">
                     </div>
+                    ${typeof workHoursBadgeHtml === 'function' ? workHoursBadgeHtml(p.purchasePrice) : ''}
 
-                    <label class="${uploadCursorClass} asset-upload-label text-gray-500 transition px-1 flex-shrink-0" title="Upload Images">
+                    <label class="${uploadCursorClass} asset-upload-label text-gray-500 transition px-1 flex-shrink-0" title="Upload Images or PDF Invoices">
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
-                        <input type="file" multiple class="hidden asset-upload-input" accept="image/*" onchange="uploadPurchaseImages('${p.id}', this.files)" ${uploadDisabledStr}>
+                        <input type="file" multiple class="hidden asset-upload-input" accept="image/*,.pdf,application/pdf" onchange="uploadPurchaseImages('${p.id}', this.files)" ${uploadDisabledStr}>
                     </label>
+                    <button type="button" onclick="openSplitPurchaseModal('${p.id}')" class="text-[10px] px-1.5 py-0.5 rounded border border-gray-700/70 text-gray-400 hover:text-amber-300 hover:border-amber-400/60 transition whitespace-nowrap flex-shrink-0" title="Split Receipt Across Categories">Split</button>
                     <button type="button" onclick="duplicatePurchase('${p.id}')" class="text-[10px] px-1.5 py-0.5 rounded border border-gray-700/70 text-gray-400 hover:text-white hover:border-gray-500 transition whitespace-nowrap flex-shrink-0" title="Duplicate Purchase">Dup</button>
                     <button type="button" onclick="openConvertPurchaseModal('${p.id}')" class="text-[10px] px-1.5 py-0.5 rounded border border-gray-700/70 text-gray-400 hover:text-brand-300 hover:border-brand-400/60 transition whitespace-nowrap flex-shrink-0" title="Copy to Physical Assets">→ Asset</button>
                 </div>
@@ -1591,18 +1626,12 @@ function toggleAssetFeature(assetId, feature) {
 
 function createAssetItemHtml(asset, isSubcategory = false, isTradingCard = false, isGradedCard = false, isComputersComponents = false, isGunsSubcategory = false) {
     const imgCount = asset.imageUrls ? asset.imageUrls.length : 0;
-    const viewBtnText = imgCount > 0 ? `Images (${imgCount})` : 'Images';
+    const pdfCount = asset.imageUrls ? asset.imageUrls.filter(isPdfAttachmentUrl).length : 0;
+    const viewBtnText = imgCount > 0 ? (pdfCount > 0 ? `Files (${imgCount})` : `Images (${imgCount})`) : 'Files';
 
     let imagesHtml = '';
     if (imgCount > 0) {
-        imagesHtml = asset.imageUrls.map(url => `
-            <div class="relative group/img inline-block">
-                <img data-src="${url}" loading="lazy" decoding="async" onclick="openImageViewer('${url}', { fromEl: this })" class="h-24 w-24 object-cover rounded shadow-sm border border-gray-700/50 cursor-pointer hover:border-indigo-400 transition bg-gray-950" title="Click to preview">
-                <button onclick="deleteAssetImage('${asset.id}', '${url}')" class="delete-action-btn absolute top-1 right-1 bg-red-600 hover:bg-red-700 text-white rounded-full p-1 shadow opacity-0 group-hover/img:opacity-100 transition" title="Remove Image">
-                    <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
-                </button>
-            </div>
-        `).join('');
+        imagesHtml = asset.imageUrls.map(url => renderAttachmentThumb(url, `deleteAssetImage('${asset.id}', '${url}')`, 'hover:border-indigo-400')).join('');
     }
 
     const subIndentClass = isSubcategory ? 'ml-3 sm:ml-4 border-l-2 border-l-indigo-500/30 pl-2' : '';
@@ -1821,9 +1850,9 @@ function createAssetItemHtml(asset, isSubcategory = false, isTradingCard = false
                         </div>
                     </div>
 
-                    <label class="${uploadCursorClass} asset-upload-label text-gray-500 transition px-1.5 flex-shrink-0" title="Upload Images">
+                    <label class="${uploadCursorClass} asset-upload-label text-gray-500 transition px-1.5 flex-shrink-0" title="Upload Images or PDF Invoices">
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
-                        <input type="file" multiple class="hidden asset-upload-input" accept="image/*" onchange="uploadAssetImages('${asset.id}', this.files)" ${uploadDisabledStr}>
+                        <input type="file" multiple class="hidden asset-upload-input" accept="image/*,.pdf,application/pdf" onchange="uploadAssetImages('${asset.id}', this.files)" ${uploadDisabledStr}>
                     </label>
                 </div>
             </div>
@@ -3049,6 +3078,7 @@ function renderLists() {
                             oninput="updateItem('${category}', '${item.id}', 'amount', this.value)"
                             class="w-full bg-gray-800 border border-transparent focus:border-brand-500 rounded py-0.5 pl-4 pr-1 text-xs text-right text-gray-300 outline-none" placeholder="0">
                     </div>
+                    ${typeof workHoursBadgeHtml === 'function' ? workHoursBadgeHtml(item.amount) : ''}
                 </div>
                 ${hasTags ? `<div class="flex flex-wrap items-center gap-1 pl-6 pt-1">${renderItemTagsHtml(item.tags, 'expense', item.id, category, false)}</div>` : ''}
             `;

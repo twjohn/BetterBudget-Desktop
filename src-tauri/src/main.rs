@@ -3,6 +3,7 @@
 mod auth;
 mod cloud;
 mod commands;
+mod encrypted_backup;
 mod error;
 mod finance;
 mod models;
@@ -110,6 +111,7 @@ fn guess_mime(path: &std::path::Path) -> &'static str {
         "webp" => "image/webp",
         "gif" => "image/gif",
         "svg" => "image/svg+xml",
+        "pdf" => "application/pdf",
         _ => "application/octet-stream",
     }
 }
@@ -264,7 +266,9 @@ fn main() {
                                     let fp = f.path();
                                     if fp.is_file() {
                                         if let Some(fname) = fp.file_name().and_then(|n| n.to_str()) {
-                                            if !thumb_dir.join(format!("{fname}.jpg")).exists() {
+                                            if !fname.to_lowercase().ends_with(".pdf")
+                                                && !thumb_dir.join(format!("{fname}.jpg")).exists()
+                                            {
                                                 missing.push(fp);
                                             }
                                         }
@@ -367,6 +371,10 @@ fn main() {
             commands::estimate_tax_rate_cmd,
             commands::export_file,
             commands::restore_local_zip,
+            commands::export_encrypted_backup,
+            commands::restore_encrypted_backup,
+            commands::open_item_attachment,
+            commands::get_backup_health,
             commands::parse_csv_bytes,
             commands::parse_pdf_statement,
             commands::list_pdf_templates,

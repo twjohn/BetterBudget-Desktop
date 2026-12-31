@@ -2433,6 +2433,7 @@
                 ? `<span class="text-[9px] text-brand-300 ml-1 shrink-0" title="${escapeHtml(autoMeta.source)}">✦</span>`
                 : '';
             const ruleBtn = `<button type="button" onclick="saveRuleFromImportRow(${m.idx})" class="ml-1 px-1 py-0.5 rounded text-[10px] text-gray-500 hover:text-amber-300 hover:bg-gray-800 shrink-0 transition" title="Save keyword rule for this merchant">★</button>`;
+            const splitBtn = `<button type="button" onclick="openSplitImportRowModal(${m.idx})" class="ml-0.5 px-1 py-0.5 rounded text-[10px] text-gray-500 hover:text-teal-300 hover:bg-gray-800 shrink-0 transition" title="Split this transaction across categories">✂</button>`;
             return `
                 <tr class="${isDup ? 'bg-amber-500/10 hover:bg-amber-500/15' : 'hover:bg-gray-900/60'}">
                     <td class="p-2"><input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleCsvRow(${m.idx}, this.checked)" class="accent-amber-500 cursor-pointer"></td>
@@ -2451,7 +2452,7 @@
                                 <option value="debt" ${rowCat === 'debt' ? 'selected' : ''}>Debt</option>
                                 <option value="other" ${rowCat === 'other' ? 'selected' : ''}>Other</option>
                             </select>
-                            ${autoPill}${ruleBtn}
+                            ${autoPill}${ruleBtn}${splitBtn}
                         </div>
                     </td>
                     <td class="p-2 font-mono text-right whitespace-nowrap ${m.amount < 0 ? 'text-emerald-400' : 'text-teal-400'}">${fmt(m.amount)}</td>
@@ -2956,7 +2957,8 @@
             snapshotOnClose: Boolean(document.getElementById('pref-snapshot-on-close')?.checked),
             snapshotRetention: parseInt(document.getElementById('pref-snapshot-retention')?.value, 10) || 5,
             categoryRules: getCategoryRules(),
-            importHistory: getImportHistory()
+            importHistory: getImportHistory(),
+            overviewLayout: getOverviewLayout()
         };
         localStorage.setItem('bb_app_prefs_v1', JSON.stringify(p));
         try {
@@ -3093,10 +3095,16 @@
                 <div class="bg-gray-800 border border-gray-700 rounded-lg shadow-2xl max-w-3xl w-full flex flex-col overflow-hidden" style="max-height: 86vh;">
                     <div class="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-gray-700/80 shrink-0">
                         <div>
-                            <div class="text-[10px] uppercase tracking-[0.14em] text-amber-400">Purchase Tracker Cleanup</div>
-                            <h3 class="text-base font-semibold text-white">Duplicate Purchase Scanner</h3>
+                            <div class="text-[10px] uppercase tracking-[0.14em] text-amber-400">Ledger Cleanup</div>
+                            <h3 class="text-base font-semibold text-white">Duplicate Purchase &amp; Expense Scanner</h3>
                         </div>
-                        <button type="button" onclick="closePurchaseDupScanner()" class="text-gray-400 hover:text-white px-2 py-1 rounded hover:bg-gray-700/60 text-sm">✕</button>
+                        <div class="flex items-center gap-3">
+                            <label class="inline-flex items-center gap-1.5 text-[11px] text-gray-300 cursor-pointer select-none" title="Match purchases with exact same amount within ±2 days">
+                                <input type="checkbox" id="bb-dup-fuzzy-days" checked onchange="renderPurchaseDupScanner()" class="accent-amber-500 cursor-pointer">
+                                <span>±2 days tolerance</span>
+                            </label>
+                            <button type="button" onclick="closePurchaseDupScanner()" class="text-gray-400 hover:text-white px-2 py-1 rounded hover:bg-gray-700/60 text-sm">✕</button>
+                        </div>
                     </div>
                     <div id="bb-dup-scanner-body" class="flex-1 min-h-0 overflow-y-auto p-5 space-y-3"></div>
                     <div class="px-5 py-3 border-t border-gray-700/70 bg-gray-900/40 flex items-center justify-between gap-3 shrink-0">
@@ -3122,54 +3130,127 @@
         if (overlay) overlay.classList.add('hidden');
     };
 
-    function renderPurchaseDupScanner() {
+    let dupScanSelectedExpenseKeys = new Set();
+
+    function parseIsoDayNum(dateStr) {
+        const m = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!m) return null;
+        return Math.floor(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 86400000);
+    }
+
+    window.renderPurchaseDupScanner = function () {
         const body = document.getElementById('bb-dup-scanner-body');
         const summary = document.getElementById('bb-dup-scanner-summary');
         const btn = document.getElementById('bb-dup-delete-btn');
         if (!body || typeof purchasesData === 'undefined') return;
 
-        const groups = new Map();
+        const fuzzyDays = document.getElementById('bb-dup-fuzzy-days')
+            ? Boolean(document.getElementById('bb-dup-fuzzy-days').checked)
+            : true;
+
+        // 1. Purchase duplicates (exact date+amount OR within ±2 days with exact same amount)
+        const byAmt = new Map();
         purchasesData.forEach(p => {
             if (!p || !p.orderDate) return;
             const d = normalizeCsvDate(p.orderDate);
-            const amt = Math.abs(parseFloat(p.purchasePrice) || 0).toFixed(2);
-            const key = `${d}|${amt}`;
-            if (!groups.has(key)) groups.set(key, { date: d, amount: parseFloat(amt), items: [] });
-            groups.get(key).items.push(p);
+            const amtNum = Math.abs(parseFloat(p.purchasePrice) || 0);
+            if (amtNum <= 0) return;
+            const amtKey = amtNum.toFixed(2);
+            if (!byAmt.has(amtKey)) byAmt.set(amtKey, []);
+            byAmt.get(amtKey).push({ p, date: d, dayNum: parseIsoDayNum(d), amount: amtNum });
         });
 
-        const dupGroups = [...groups.values()]
-            .filter(g => g.items.length > 1)
-            .sort((a, b) => b.date.localeCompare(a.date));
+        const dupGroups = [];
+        const maxGap = fuzzyDays ? 2 : 0;
+        byAmt.forEach(list => {
+            if (list.length < 2) return;
+            list.sort((a, b) => (a.dayNum || 0) - (b.dayNum || 0));
+            let cur = [list[0]];
+            for (let i = 1; i < list.length; i++) {
+                const prev = cur[cur.length - 1];
+                const sameOrNear = (prev.dayNum !== null && list[i].dayNum !== null)
+                    ? Math.abs(list[i].dayNum - prev.dayNum) <= maxGap
+                    : prev.date === list[i].date;
+                if (sameOrNear) {
+                    cur.push(list[i]);
+                } else {
+                    if (cur.length > 1) {
+                        dupGroups.push({
+                            kind: 'purchase',
+                            date: cur[0].date === cur[cur.length - 1].date ? cur[0].date : `${cur[0].date} .. ${cur[cur.length - 1].date}`,
+                            sortDate: cur[cur.length - 1].date,
+                            amount: cur[0].amount,
+                            items: cur.map(x => x.p)
+                        });
+                    }
+                    cur = [list[i]];
+                }
+            }
+            if (cur.length > 1) {
+                dupGroups.push({
+                    kind: 'purchase',
+                    date: cur[0].date === cur[cur.length - 1].date ? cur[0].date : `${cur[0].date} .. ${cur[cur.length - 1].date}`,
+                    sortDate: cur[cur.length - 1].date,
+                    amount: cur[0].amount,
+                    items: cur.map(x => x.p)
+                });
+            }
+        });
+        dupGroups.sort((a, b) => b.sortDate.localeCompare(a.sortDate));
+
+        // 2. Monthly & Yearly Expense duplicates (same normalized name + amount)
+        const expDupGroups = [];
+        if (typeof expenseData !== 'undefined' && expenseData) {
+            const expMap = new Map();
+            ['needs', 'wants', 'debts', 'yearly'].forEach(cat => {
+                (Array.isArray(expenseData[cat]) ? expenseData[cat] : []).forEach(item => {
+                    const nm = String(item.name || '').trim().toLowerCase();
+                    const amt = Math.abs(parseFloat(item.amount) || 0).toFixed(2);
+                    if (!nm) return;
+                    const key = `${cat}|${nm}|${amt}`;
+                    if (!expMap.has(key)) expMap.set(key, { cat, name: item.name, amount: parseFloat(amt), items: [] });
+                    expMap.get(key).items.push({ ...item, _cat: cat });
+                });
+            });
+            expMap.forEach(g => {
+                if (g.items.length > 1) expDupGroups.push(g);
+            });
+        }
 
         dupScanSelectedIds = new Set();
-        if (dupGroups.length === 0) {
-            body.innerHTML = `<div class="text-center py-10 text-sm text-emerald-400">✓ No duplicate purchases found (same date &amp; exact amount).</div>`;
+        dupScanSelectedExpenseKeys = new Set();
+
+        const totalGroups = dupGroups.length + expDupGroups.length;
+        if (totalGroups === 0) {
+            body.innerHTML = `<div class="text-center py-10 text-sm text-emerald-400">✓ No duplicate purchases or recurring expenses found${fuzzyDays ? ' (checked ±2 days window)' : ''}.</div>`;
             if (summary) summary.textContent = '0 duplicate groups found';
             if (btn) { btn.disabled = true; btn.textContent = 'Delete Selected'; }
             return;
         }
 
-        // Pre-select extra copies (keep the item with the most metadata/photos unchecked)
         const richness = (p) => (p.imageUrls?.length || 0) * 10 + (p.orderNumber ? 3 : 0) + (p.category && p.category !== 'other' ? 2 : 0);
         dupGroups.forEach(g => {
             g.items.sort((a, b) => richness(b) - richness(a));
             g.items.slice(1).forEach(p => dupScanSelectedIds.add(p.id));
         });
+        expDupGroups.forEach(g => {
+            g.items.slice(1).forEach(it => dupScanSelectedExpenseKeys.add(`${it._cat}::${it.id}`));
+        });
 
-        body.innerHTML = dupGroups.map(g => `
-            <div class="bg-gray-900/60 border border-amber-500/30 rounded-lg overflow-hidden">
+        const purchaseHtml = dupGroups.map(g => `
+            <div class="bg-gray-900/60 border border-amber-500/30 rounded-lg overflow-hidden" data-dup-group="1">
                 <div class="flex items-center justify-between px-3 py-2 bg-amber-500/10 border-b border-amber-500/20 text-xs">
-                    <span class="font-mono font-bold text-amber-300">${escapeHtml(g.date)} · ${fmt(g.amount)}</span>
+                    <span class="font-mono font-bold text-amber-300">Purchase · ${escapeHtml(g.date)} · ${fmt(g.amount)}</span>
                     <span class="text-[10px] uppercase tracking-wider text-amber-300/80">${g.items.length} matching records</span>
                 </div>
                 <div class="divide-y divide-gray-800">
                     ${g.items.map((p, idx) => {
                         const checked = dupScanSelectedIds.has(p.id);
                         const meta = [
+                            p.orderDate || '',
                             p.category ? p.category.toUpperCase() : '',
                             p.orderNumber ? `#${p.orderNumber}` : '',
-                            (p.imageUrls && p.imageUrls.length) ? `${p.imageUrls.length} photo(s)` : '',
+                            (p.imageUrls && p.imageUrls.length) ? `${p.imageUrls.length} file(s)` : '',
                             (p.tags && p.tags.length) ? p.tags.join(' ') : ''
                         ].filter(Boolean).join(' · ');
                         return `
@@ -3189,13 +3270,38 @@
             </div>
         `).join('');
 
-        updateDupScannerFooter(dupGroups.length);
-    }
+        const expenseHtml = expDupGroups.map(g => `
+            <div class="bg-gray-900/60 border border-sky-500/30 rounded-lg overflow-hidden" data-dup-group="1">
+                <div class="flex items-center justify-between px-3 py-2 bg-sky-500/10 border-b border-sky-500/20 text-xs">
+                    <span class="font-mono font-bold text-sky-300">Expense (${escapeHtml(g.cat)}) · ${escapeHtml(g.name)} · ${fmt(g.amount)}</span>
+                    <span class="text-[10px] uppercase tracking-wider text-sky-300/80">${g.items.length} duplicates</span>
+                </div>
+                <div class="divide-y divide-gray-800">
+                    ${g.items.map((it, idx) => {
+                        const k = `${it._cat}::${it.id}`;
+                        const checked = dupScanSelectedExpenseKeys.has(k);
+                        return `
+                            <label class="flex items-center justify-between gap-3 px-3 py-2 hover:bg-gray-900 cursor-pointer text-xs">
+                                <div class="flex items-center gap-2.5 min-w-0">
+                                    <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleDupScanExpenseRow('${escapeHtml(k)}', this.checked)" class="accent-rose-500 cursor-pointer shrink-0">
+                                    <span class="text-gray-200 font-medium truncate">${escapeHtml(it.name || 'Untitled')} ${idx === 0 ? '<span class="text-[9px] text-emerald-400 font-semibold ml-1">(Keep)</span>' : ''}</span>
+                                </div>
+                                <span class="font-mono text-orange-400 shrink-0">${fmt(it.amount)}</span>
+                            </label>
+                        `;
+                    }).join('')}
+                </div>
+            </div>
+        `).join('');
+
+        body.innerHTML = purchaseHtml + expenseHtml;
+        updateDupScannerFooter(totalGroups);
+    };
 
     function updateDupScannerFooter(groupCount) {
         const summary = document.getElementById('bb-dup-scanner-summary');
         const btn = document.getElementById('bb-dup-delete-btn');
-        const count = dupScanSelectedIds.size;
+        const count = dupScanSelectedIds.size + dupScanSelectedExpenseKeys.size;
         if (summary) summary.textContent = `${groupCount} duplicate group${groupCount === 1 ? '' : 's'} · ${count} selected to delete`;
         if (btn) {
             btn.disabled = count === 0;
@@ -3206,26 +3312,53 @@
     window.toggleDupScanRow = function (id, checked) {
         if (checked) dupScanSelectedIds.add(id);
         else dupScanSelectedIds.delete(id);
-        const groups = document.querySelectorAll('#bb-dup-scanner-body > div').length;
+        const groups = document.querySelectorAll('#bb-dup-scanner-body > [data-dup-group]').length;
+        updateDupScannerFooter(groups);
+    };
+
+    window.toggleDupScanExpenseRow = function (key, checked) {
+        if (checked) dupScanSelectedExpenseKeys.add(key);
+        else dupScanSelectedExpenseKeys.delete(key);
+        const groups = document.querySelectorAll('#bb-dup-scanner-body > [data-dup-group]').length;
         updateDupScannerFooter(groups);
     };
 
     window.deleteSelectedScannedDuplicates = function () {
-        if (typeof purchasesData === 'undefined' || dupScanSelectedIds.size === 0) return;
-        const ids = new Set(dupScanSelectedIds);
-        const removed = [];
-        for (let i = purchasesData.length - 1; i >= 0; i--) {
-            if (ids.has(purchasesData[i].id)) {
-                removed.push({ idx: i, item: purchasesData.splice(i, 1)[0] });
+        if (dupScanSelectedIds.size === 0 && dupScanSelectedExpenseKeys.size === 0) return;
+        const pIds = new Set(dupScanSelectedIds);
+        const eKeys = new Set(dupScanSelectedExpenseKeys);
+        const removedPurchases = [];
+        const removedExpenses = [];
+
+        if (typeof purchasesData !== 'undefined' && pIds.size > 0) {
+            for (let i = purchasesData.length - 1; i >= 0; i--) {
+                if (pIds.has(purchasesData[i].id)) {
+                    removedPurchases.push({ idx: i, item: purchasesData.splice(i, 1)[0] });
+                }
             }
+        }
+        if (typeof expenseData !== 'undefined' && eKeys.size > 0) {
+            ['needs', 'wants', 'debts', 'yearly'].forEach(cat => {
+                const arr = expenseData[cat];
+                if (!Array.isArray(arr)) return;
+                for (let i = arr.length - 1; i >= 0; i--) {
+                    if (eKeys.has(`${cat}::${arr[i].id}`)) {
+                        removedExpenses.push({ cat, idx: i, item: arr.splice(i, 1)[0] });
+                    }
+                }
+            });
         }
         window.closePurchaseDupScanner();
         if (typeof renderPurchases === 'function') renderPurchases();
+        if (typeof renderLists === 'function') renderLists();
         if (typeof calculateAndUpdateUI === 'function') calculateAndUpdateUI();
-        if (typeof showUndoToast === 'function' && removed.length > 0) {
-            showUndoToast(`Removed ${removed.length} duplicate purchase(s)`, () => {
-                removed.reverse().forEach(r => purchasesData.splice(Math.min(r.idx, purchasesData.length), 0, r.item));
+        const totalRemoved = removedPurchases.length + removedExpenses.length;
+        if (typeof showUndoToast === 'function' && totalRemoved > 0) {
+            showUndoToast(`Removed ${totalRemoved} duplicate item(s)`, () => {
+                removedPurchases.reverse().forEach(r => purchasesData.splice(Math.min(r.idx, purchasesData.length), 0, r.item));
+                removedExpenses.reverse().forEach(r => expenseData[r.cat].splice(Math.min(r.idx, expenseData[r.cat].length), 0, r.item));
                 if (typeof renderPurchases === 'function') renderPurchases();
+                if (typeof renderLists === 'function') renderLists();
                 if (typeof calculateAndUpdateUI === 'function') calculateAndUpdateUI();
             });
         }
@@ -3708,18 +3841,575 @@
         }
     });
 
+    // =========================================================================
+    // 22. HOURS OF WORK COST LENS (#33)
+    // =========================================================================
+    let workHoursLensOn = localStorage.getItem('bb_work_hours_lens') === '1';
+
+    window.getNetHourlyRate = function () {
+        const yrText = document.getElementById('year-net')?.textContent || '';
+        const yrVal = parseFloat(yrText.replace(/[^0-9.\-]/g, ''));
+        if (yrVal && yrVal > 0) return yrVal / 2080;
+        const moText = document.getElementById('sum-net')?.textContent || '';
+        const moVal = parseFloat(moText.replace(/[^0-9.\-]/g, ''));
+        if (moVal && moVal > 0) return (moVal * 12) / 2080;
+        return 0;
+    };
+
+    window.workHoursBadgeHtml = function (amount) {
+        if (!workHoursLensOn) return '';
+        const amt = Math.abs(parseFloat(amount) || 0);
+        const rate = window.getNetHourlyRate();
+        if (!amt || !rate || rate <= 0) return '';
+        const hrs = amt / rate;
+        const label = hrs >= 100 ? `${Math.round(hrs)}h` : `${hrs.toFixed(1)}h`;
+        return `<span class="bb-work-hrs-badge text-[10px] font-mono text-amber-300/90 bg-amber-500/10 border border-amber-500/25 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0" title="≈ ${hrs.toFixed(2)} hours of net take-home pay (@ ${fmt(rate)}/hr)">⏱ ${label}</span>`;
+    };
+
+    window.toggleWorkHoursLens = function (forceState) {
+        workHoursLensOn = typeof forceState === 'boolean' ? forceState : !workHoursLensOn;
+        localStorage.setItem('bb_work_hours_lens', workHoursLensOn ? '1' : '0');
+        const btn = document.getElementById('bb-work-hours-btn');
+        if (btn) {
+            btn.classList.toggle('text-amber-300', workHoursLensOn);
+            btn.classList.toggle('bg-amber-500/15', workHoursLensOn);
+            btn.classList.toggle('text-gray-400', !workHoursLensOn);
+        }
+        if (typeof renderPurchases === 'function') renderPurchases();
+        if (typeof renderLists === 'function') renderLists();
+        if (typeof forceState !== 'boolean' && typeof showToast === 'function') {
+            const rate = window.getNetHourlyRate();
+            showToast(
+                workHoursLensOn
+                    ? (rate > 0 ? `Hours of Work lens ON (${fmt(rate)}/hr net)` : 'Hours of Work lens ON (enter salary in Income to calculate)')
+                    : 'Hours of Work lens OFF',
+                'info'
+            );
+        }
+    };
+
+    // =========================================================================
+    // 23. SPLIT TRANSACTIONS — PURCHASE TRACKER & PDF/CSV IMPORTER (#15)
+    // =========================================================================
+    let splitModalCtx = null;
+
+    function ensureSplitModalDom() {
+        let overlay = document.getElementById('bb-split-txn-overlay');
+        if (overlay) return overlay;
+        overlay = document.createElement('div');
+        overlay.id = 'bb-split-txn-overlay';
+        overlay.className = 'hidden fixed inset-0 z-[280] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4';
+        overlay.innerHTML = `
+            <div class="bg-gray-800 border border-gray-700 rounded-lg shadow-2xl max-w-xl w-full flex flex-col overflow-hidden">
+                <div class="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-gray-700/80">
+                    <div>
+                        <div class="text-[10px] uppercase tracking-[0.14em] text-amber-400">Split Receipt</div>
+                        <h3 id="bb-split-title" class="text-base font-semibold text-white">Split Transaction</h3>
+                    </div>
+                    <button type="button" onclick="closeSplitTransactionModal()" class="text-gray-400 hover:text-white px-2 py-1 rounded hover:bg-gray-700/60 text-sm">✕</button>
+                </div>
+                <div class="p-5 space-y-3">
+                    <div class="flex items-center justify-between text-xs bg-gray-900/60 border border-gray-700/70 rounded px-3 py-2">
+                        <span class="text-gray-400">Original Total: <strong id="bb-split-orig-total" class="font-mono text-white">$0.00</strong></span>
+                        <span id="bb-split-remaining" class="font-mono font-semibold text-emerald-400">$0.00 remaining</span>
+                    </div>
+                    <div id="bb-split-rows" class="space-y-2 max-h-64 overflow-y-auto"></div>
+                    <button type="button" onclick="addSplitModalRow()" class="text-xs text-brand-300 hover:text-white bg-brand-600/20 hover:bg-brand-600/35 border border-brand-500/30 px-2.5 py-1 rounded font-semibold transition">+ Add Split Line</button>
+                </div>
+                <div class="px-5 py-3 border-t border-gray-700/70 bg-gray-900/40 flex items-center justify-end gap-2">
+                    <button type="button" onclick="closeSplitTransactionModal()" class="px-3 py-1.5 rounded bg-gray-700 hover:bg-gray-600 text-xs text-gray-200 font-medium">Cancel</button>
+                    <button type="button" id="bb-split-save-btn" onclick="commitSplitTransaction()" class="px-3.5 py-1.5 rounded bg-teal-600 hover:bg-teal-500 text-xs text-white font-semibold transition">Apply Split</button>
+                </div>
+            </div>
+        `;
+        overlay.addEventListener('click', (e) => {
+            if (e.target === overlay) window.closeSplitTransactionModal();
+        });
+        document.body.appendChild(overlay);
+        return overlay;
+    }
+
+    function renderSplitModalRows() {
+        const container = document.getElementById('bb-split-rows');
+        if (!container || !splitModalCtx) return;
+        container.innerHTML = splitModalCtx.parts.map((part, i) => `
+            <div class="grid grid-cols-[1fr_92px_96px_auto] gap-2 items-center">
+                <input type="text" value="${escapeHtml(part.name)}" oninput="updateSplitModalPart(${i}, 'name', this.value)" class="bg-gray-900 border border-gray-700 rounded px-2 py-1 text-xs text-white outline-none focus:border-brand-500" placeholder="Split label">
+                <select onchange="updateSplitModalPart(${i}, 'category', this.value)" class="bg-gray-900 border border-gray-700 rounded px-1.5 py-1 text-xs text-gray-200 outline-none focus:border-brand-500">
+                    <option value="need" ${part.category === 'need' ? 'selected' : ''}>Need</option>
+                    <option value="want" ${part.category === 'want' ? 'selected' : ''}>Want</option>
+                    <option value="debt" ${part.category === 'debt' ? 'selected' : ''}>Debt</option>
+                    <option value="other" ${part.category === 'other' ? 'selected' : ''}>Other</option>
+                </select>
+                <div class="relative">
+                    <span class="absolute left-2 top-1 text-gray-500 text-xs">$</span>
+                    <input type="number" step="0.01" value="${part.amount}" oninput="updateSplitModalPart(${i}, 'amount', this.value)" class="w-full bg-gray-900 border border-gray-700 rounded py-1 pl-5 pr-1.5 text-xs text-right font-mono text-teal-400 outline-none focus:border-brand-500">
+                </div>
+                <button type="button" onclick="removeSplitModalRow(${i})" ${splitModalCtx.parts.length <= 2 ? 'disabled' : ''} class="px-1.5 py-1 text-gray-500 hover:text-rose-400 disabled:opacity-30 text-xs">✕</button>
+            </div>
+        `).join('');
+        updateSplitModalRemaining();
+    }
+
+    function updateSplitModalRemaining() {
+        if (!splitModalCtx) return;
+        const allocated = splitModalCtx.parts.reduce((s, p) => s + (Math.abs(parseFloat(p.amount) || 0)), 0);
+        const rem = Number((splitModalCtx.total - allocated).toFixed(2));
+        const remEl = document.getElementById('bb-split-remaining');
+        const btn = document.getElementById('bb-split-save-btn');
+        if (remEl) {
+            if (Math.abs(rem) < 0.01) {
+                remEl.textContent = '✓ Balanced ($0.00 left)';
+                remEl.className = 'font-mono font-semibold text-emerald-400';
+            } else if (rem > 0) {
+                remEl.textContent = `${fmt(rem)} unallocated`;
+                remEl.className = 'font-mono font-semibold text-amber-300';
+            } else {
+                remEl.textContent = `${fmt(Math.abs(rem))} over total`;
+                remEl.className = 'font-mono font-semibold text-rose-400';
+            }
+        }
+        if (btn) btn.disabled = Math.abs(rem) >= 0.01;
+    }
+
+    window.updateSplitModalPart = function (idx, field, val) {
+        if (!splitModalCtx || !splitModalCtx.parts[idx]) return;
+        if (field === 'amount') splitModalCtx.parts[idx].amount = parseFloat(val) || 0;
+        else splitModalCtx.parts[idx][field] = val;
+        updateSplitModalRemaining();
+    };
+
+    window.addSplitModalRow = function () {
+        if (!splitModalCtx) return;
+        const allocated = splitModalCtx.parts.reduce((s, p) => s + (Math.abs(parseFloat(p.amount) || 0)), 0);
+        const rem = Math.max(0, Number((splitModalCtx.total - allocated).toFixed(2)));
+        splitModalCtx.parts.push({ name: `${splitModalCtx.baseName} (Part ${splitModalCtx.parts.length + 1})`, category: 'want', amount: rem });
+        renderSplitModalRows();
+    };
+
+    window.removeSplitModalRow = function (idx) {
+        if (!splitModalCtx || splitModalCtx.parts.length <= 2) return;
+        splitModalCtx.parts.splice(idx, 1);
+        renderSplitModalRows();
+    };
+
+    window.closeSplitTransactionModal = function () {
+        const ov = document.getElementById('bb-split-txn-overlay');
+        if (ov) ov.classList.add('hidden');
+        splitModalCtx = null;
+    };
+
+    function openSplitModalCommon(ctx) {
+        const ov = ensureSplitModalDom();
+        const half = Number((ctx.total / 2).toFixed(2));
+        const otherHalf = Number((ctx.total - half).toFixed(2));
+        splitModalCtx = {
+            ...ctx,
+            parts: [
+                { name: `${ctx.baseName} (Need)`, category: 'need', amount: half },
+                { name: `${ctx.baseName} (Want)`, category: 'want', amount: otherHalf }
+            ]
+        };
+        document.getElementById('bb-split-title').textContent = `Split "${ctx.baseName}"`;
+        document.getElementById('bb-split-orig-total').textContent = fmt(ctx.total);
+        renderSplitModalRows();
+        ov.classList.remove('hidden');
+    }
+
+    window.openSplitPurchaseModal = function (id) {
+        if (typeof purchasesData === 'undefined') return;
+        const p = purchasesData.find(x => x.id === id);
+        if (!p) return;
+        const total = Math.abs(parseFloat(p.purchasePrice) || 0);
+        if (total <= 0) {
+            if (typeof showToast === 'function') showToast('Enter a non-zero price before splitting.', 'info');
+            return;
+        }
+        openSplitModalCommon({ mode: 'purchase', id: p.id, baseName: p.name || 'Purchase', total });
+    };
+
+    window.openSplitImportRowModal = function (idx) {
+        const mapped = getMappedCsvRows();
+        const row = mapped.find(m => m.idx === idx);
+        if (!row) return;
+        const total = Math.abs(Number(row.amount) || 0);
+        if (total <= 0) return;
+        openSplitModalCommon({ mode: 'import', idx, baseName: row.name, total, origSign: row.amount < 0 ? -1 : 1, date: row.date });
+    };
+
+    window.commitSplitTransaction = function () {
+        if (!splitModalCtx) return;
+        const validParts = splitModalCtx.parts.filter(p => (Math.abs(parseFloat(p.amount) || 0)) > 0);
+        if (validParts.length < 2) return;
+
+        if (splitModalCtx.mode === 'purchase' && typeof purchasesData !== 'undefined') {
+            const pIdx = purchasesData.findIndex(x => x.id === splitModalCtx.id);
+            if (pIdx === -1) return;
+            const orig = purchasesData[pIdx];
+            const baseTags = Array.isArray(orig.tags) ? [...orig.tags] : [];
+            if (!baseTags.includes('#split')) baseTags.push('#split');
+            const replacements = validParts.map((part, i) => ({
+                ...orig,
+                id: `pur_${Date.now()}_${i}`,
+                name: part.name.trim() || orig.name,
+                category: part.category || 'other',
+                purchasePrice: Number(Math.abs(parseFloat(part.amount) || 0).toFixed(2)),
+                imageUrls: i === 0 ? [...(orig.imageUrls || [])] : [],
+                tags: [...baseTags]
+            }));
+            purchasesData.splice(pIdx, 1, ...replacements);
+            window.closeSplitTransactionModal();
+            if (typeof renderPurchases === 'function') renderPurchases();
+            if (typeof calculateAndUpdateUI === 'function') calculateAndUpdateUI();
+            if (typeof showUndoToast === 'function') {
+                showUndoToast(`Split into ${replacements.length} purchases`, () => {
+                    const firstIdx = purchasesData.findIndex(x => x.id === replacements[0].id);
+                    if (firstIdx >= 0) purchasesData.splice(firstIdx, replacements.length, orig);
+                    if (typeof renderPurchases === 'function') renderPurchases();
+                    if (typeof calculateAndUpdateUI === 'function') calculateAndUpdateUI();
+                });
+            }
+        } else if (splitModalCtx.mode === 'import') {
+            const invert = !!document.getElementById('bb-csv-invert')?.checked;
+            const rawSign = invert ? -splitModalCtx.origSign : splitModalCtx.origSign;
+            const idx = splitModalCtx.idx;
+            if (csvImportState.mode === 'pdf') {
+                const orig = csvImportState.pdfRows[idx];
+                if (!orig) return;
+                const newRows = validParts.map(part => ({
+                    ...orig,
+                    description: part.name.trim() || orig.description,
+                    amount: Number((Math.abs(parseFloat(part.amount) || 0) * rawSign).toFixed(2))
+                }));
+                csvImportState.pdfRows.splice(idx, 1, ...newRows);
+                csvImportState.selected = new Set(csvImportState.pdfRows.map((_, i) => i));
+                validParts.forEach((part, offset) => {
+                    csvImportState.rowCategories[idx + offset] = part.category || 'other';
+                    csvImportState.rowAutoMeta[idx + offset] = { manual: true, source: 'Split' };
+                });
+            } else {
+                const orig = csvImportState.rows[idx];
+                if (!orig) return;
+                const mIdx = Number(document.getElementById('bb-csv-col-desc')?.value || 0);
+                const aIdx = Number(document.getElementById('bb-csv-col-amt')?.value || 0);
+                const newRows = validParts.map(part => {
+                    const copy = [...orig];
+                    copy[mIdx] = part.name.trim() || orig[mIdx];
+                    copy[aIdx] = String(Number((Math.abs(parseFloat(part.amount) || 0) * rawSign).toFixed(2)));
+                    return copy;
+                });
+                csvImportState.rows.splice(idx, 1, ...newRows);
+                csvImportState.selected = new Set(csvImportState.rows.map((_, i) => i));
+                validParts.forEach((part, offset) => {
+                    csvImportState.rowCategories[idx + offset] = part.category || 'other';
+                    csvImportState.rowAutoMeta[idx + offset] = { manual: true, source: 'Split' };
+                });
+            }
+            window.closeSplitTransactionModal();
+            window.renderCsvPreview();
+            if (typeof showToast === 'function') showToast(`Split row into ${validParts.length} lines`, 'success');
+        }
+    };
+
+    // =========================================================================
+    // 24. PASSWORD-PROTECTED AES-256 ENCRYPTED BACKUP MODAL (#19)
+    // =========================================================================
+    let encBackupMode = 'export';
+
+    window.openEncryptedBackupModal = function (mode) {
+        encBackupMode = mode === 'restore' ? 'restore' : 'export';
+        let overlay = document.getElementById('bb-enc-backup-overlay');
+        if (!overlay) {
+            overlay = document.createElement('div');
+            overlay.id = 'bb-enc-backup-overlay';
+            overlay.className = 'hidden fixed inset-0 z-[285] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4';
+            overlay.innerHTML = `
+                <div class="bg-gray-800 border border-gray-700 rounded-lg shadow-2xl max-w-md w-full overflow-hidden">
+                    <div class="flex items-center justify-between px-5 py-3.5 border-b border-gray-700/80">
+                        <div>
+                            <div class="text-[10px] uppercase tracking-[0.14em] text-amber-400">AES-256-GCM + Argon2id</div>
+                            <h3 id="bb-enc-title" class="text-base font-semibold text-white">Encrypted Backup</h3>
+                        </div>
+                        <button type="button" onclick="closeEncryptedBackupModal()" class="text-gray-400 hover:text-white px-2 py-1 rounded hover:bg-gray-700/60 text-sm">✕</button>
+                    </div>
+                    <div class="p-5 space-y-3 text-xs">
+                        <p id="bb-enc-desc" class="text-gray-400 leading-relaxed"></p>
+                        <div>
+                            <label class="text-[10px] uppercase tracking-wider text-gray-400 font-semibold block mb-1">Backup Passphrase (min 6 chars)</label>
+                            <input type="password" id="bb-enc-pass" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-2 text-xs text-white outline-none focus:border-amber-500" placeholder="Enter passphrase...">
+                        </div>
+                        <div id="bb-enc-confirm-wrap">
+                            <label class="text-[10px] uppercase tracking-wider text-gray-400 font-semibold block mb-1">Confirm Passphrase</label>
+                            <input type="password" id="bb-enc-pass-confirm" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-2 text-xs text-white outline-none focus:border-amber-500" placeholder="Re-enter passphrase...">
+                        </div>
+                        <div id="bb-enc-error" class="hidden text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded px-2.5 py-1.5"></div>
+                    </div>
+                    <div class="px-5 py-3 border-t border-gray-700/70 bg-gray-900/40 flex items-center justify-end gap-2">
+                        <button type="button" onclick="closeEncryptedBackupModal()" class="px-3 py-1.5 rounded bg-gray-700 hover:bg-gray-600 text-xs text-gray-200 font-medium">Cancel</button>
+                        <button type="button" id="bb-enc-submit-btn" onclick="submitEncryptedBackupModal()" class="px-3.5 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-xs text-white font-semibold transition">Continue</button>
+                    </div>
+                </div>
+            `;
+            overlay.addEventListener('click', (e) => {
+                if (e.target === overlay) window.closeEncryptedBackupModal();
+            });
+            document.body.appendChild(overlay);
+        }
+        const isExport = encBackupMode === 'export';
+        document.getElementById('bb-enc-title').textContent = isExport ? 'Export Encrypted Backup (.bbenc)' : 'Restore Encrypted Backup (.bbenc)';
+        document.getElementById('bb-enc-desc').textContent = isExport
+            ? 'Encrypts your entire profile (JSON + photos + PDFs) with AES-256-GCM. Store safely on a USB drive or cloud folder — without this passphrase it cannot be opened.'
+            : 'Enter the passphrase used when creating your .bbenc backup, then choose the file to decrypt and restore into the active profile.';
+        document.getElementById('bb-enc-confirm-wrap').classList.toggle('hidden', !isExport);
+        document.getElementById('bb-enc-submit-btn').textContent = isExport ? 'Choose Save Location...' : 'Choose .bbenc File...';
+        document.getElementById('bb-enc-pass').value = '';
+        document.getElementById('bb-enc-pass-confirm').value = '';
+        const errEl = document.getElementById('bb-enc-error');
+        errEl.classList.add('hidden');
+        errEl.textContent = '';
+        overlay.classList.remove('hidden');
+        setTimeout(() => document.getElementById('bb-enc-pass')?.focus(), 30);
+    };
+
+    window.closeEncryptedBackupModal = function () {
+        const ov = document.getElementById('bb-enc-backup-overlay');
+        if (ov) ov.classList.add('hidden');
+    };
+
+    window.submitEncryptedBackupModal = async function () {
+        const pass = document.getElementById('bb-enc-pass')?.value || '';
+        const confirmPass = document.getElementById('bb-enc-pass-confirm')?.value || '';
+        const errEl = document.getElementById('bb-enc-error');
+        const showErr = (msg) => { errEl.textContent = msg; errEl.classList.remove('hidden'); };
+
+        if (pass.length < 6) return showErr('Passphrase must be at least 6 characters long.');
+        if (encBackupMode === 'export' && pass !== confirmPass) return showErr('Passphrases do not match.');
+
+        errEl.classList.add('hidden');
+        try {
+            if (encBackupMode === 'export') {
+                const res = await window.__TAURI__.core.invoke('export_encrypted_backup', { passphrase: pass });
+                if (res && res.status === 'cancelled') return;
+                window.closeEncryptedBackupModal();
+                window.refreshBackupHealth(false);
+                if (typeof showToast === 'function') showToast('Encrypted .bbenc backup saved!', 'success');
+            } else {
+                const res = await window.__TAURI__.core.invoke('restore_encrypted_backup', { passphrase: pass });
+                if (res && res.status === 'cancelled') return;
+                window.closeEncryptedBackupModal();
+                if (typeof showToast === 'function') showToast('Encrypted backup restored! Reloading...', 'success');
+                if (typeof forceReload === 'function') forceReload();
+            }
+        } catch (err) {
+            showErr(String(err));
+        }
+    };
+
+    // =========================================================================
+    // 25. CUSTOMIZABLE OVERVIEW DASHBOARD LAYOUT (#37)
+    // =========================================================================
+    const DEFAULT_OVERVIEW_LAYOUT = [
+        { id: 'hero', label: 'Net Worth Hero & Cash-Flow Bar', visible: true },
+        { id: 'ledger', label: 'Cash Flow Statement & Balance Sheet', visible: true },
+        { id: 'retirement', label: 'Retirement Projections', visible: true }
+    ];
+
+    function getOverviewLayout() {
+        const p = window.getAppPrefs();
+        if (Array.isArray(p.overviewLayout) && p.overviewLayout.length > 0) {
+            const byId = new Map(p.overviewLayout.map(x => [x.id, x]));
+            const merged = p.overviewLayout
+                .filter(x => DEFAULT_OVERVIEW_LAYOUT.some(d => d.id === x.id))
+                .map(x => {
+                    const def = DEFAULT_OVERVIEW_LAYOUT.find(d => d.id === x.id);
+                    return { id: x.id, label: def.label, visible: x.visible !== false };
+                });
+            DEFAULT_OVERVIEW_LAYOUT.forEach(d => {
+                if (!byId.has(d.id)) merged.push({ ...d });
+            });
+            return merged;
+        }
+        return DEFAULT_OVERVIEW_LAYOUT.map(d => ({ ...d }));
+    }
+
+    async function saveOverviewLayout(layout) {
+        const p = window.getAppPrefs();
+        p.overviewLayout = layout;
+        localStorage.setItem('bb_app_prefs_v1', JSON.stringify(p));
+        try {
+            if (window.__TAURI__ && window.__TAURI__.core) {
+                await window.__TAURI__.core.invoke('save_app_settings', { settings: p });
+            }
+        } catch (_) {}
+        window.applyOverviewLayout();
+    }
+
+    window.applyOverviewLayout = function () {
+        const layout = getOverviewLayout();
+        layout.forEach((item, idx) => {
+            const el = document.querySelector(`#overview-content-wrapper > [data-ov-widget="${item.id}"]`);
+            if (!el) return;
+            el.style.order = String(idx + 1);
+            el.classList.toggle('hidden', !item.visible);
+        });
+    };
+
+    window.openOverviewCustomizer = function () {
+        let overlay = document.getElementById('bb-ov-customizer-overlay');
+        if (!overlay) {
+            overlay = document.createElement('div');
+            overlay.id = 'bb-ov-customizer-overlay';
+            overlay.className = 'hidden fixed inset-0 z-[280] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4';
+            overlay.innerHTML = `
+                <div class="bg-gray-800 border border-gray-700 rounded-lg shadow-2xl max-w-md w-full overflow-hidden">
+                    <div class="flex items-center justify-between px-5 py-3.5 border-b border-gray-700/80">
+                        <div>
+                            <div class="text-[10px] uppercase tracking-[0.14em] text-brand-400">Overview Dashboard</div>
+                            <h3 class="text-base font-semibold text-white">Customize Widgets &amp; Order</h3>
+                        </div>
+                        <button type="button" onclick="closeOverviewCustomizer()" class="text-gray-400 hover:text-white px-2 py-1 rounded hover:bg-gray-700/60 text-sm">✕</button>
+                    </div>
+                    <div id="bb-ov-customizer-list" class="p-5 space-y-2 text-xs"></div>
+                    <div class="px-5 py-3 border-t border-gray-700/70 bg-gray-900/40 flex items-center justify-between">
+                        <button type="button" onclick="resetOverviewLayout()" class="text-xs text-gray-400 hover:text-white transition">Reset Default</button>
+                        <button type="button" onclick="closeOverviewCustomizer()" class="px-3.5 py-1.5 rounded bg-brand-600 hover:bg-brand-500 text-xs text-white font-semibold transition">Done</button>
+                    </div>
+                </div>
+            `;
+            overlay.addEventListener('click', (e) => {
+                if (e.target === overlay) window.closeOverviewCustomizer();
+            });
+            document.body.appendChild(overlay);
+        }
+        renderOverviewCustomizerList();
+        overlay.classList.remove('hidden');
+    };
+
+    window.closeOverviewCustomizer = function () {
+        const ov = document.getElementById('bb-ov-customizer-overlay');
+        if (ov) ov.classList.add('hidden');
+    };
+
+    function renderOverviewCustomizerList() {
+        const listEl = document.getElementById('bb-ov-customizer-list');
+        if (!listEl) return;
+        const layout = getOverviewLayout();
+        listEl.innerHTML = layout.map((item, i) => `
+            <div class="flex items-center justify-between gap-2 bg-gray-900/70 border border-gray-700/70 rounded px-3 py-2">
+                <label class="flex items-center gap-2.5 cursor-pointer flex-1 min-w-0">
+                    <input type="checkbox" ${item.visible ? 'checked' : ''} onchange="toggleOverviewWidget('${item.id}', this.checked)" class="accent-amber-500 cursor-pointer">
+                    <span class="text-gray-200 font-medium truncate">${escapeHtml(item.label)}</span>
+                </label>
+                <div class="flex items-center gap-1 shrink-0">
+                    <button type="button" onclick="moveOverviewWidget('${item.id}', -1)" ${i === 0 ? 'disabled' : ''} class="px-1.5 py-0.5 rounded bg-gray-800 hover:bg-gray-700 disabled:opacity-30 text-gray-300 border border-gray-700">↑</button>
+                    <button type="button" onclick="moveOverviewWidget('${item.id}', 1)" ${i === layout.length - 1 ? 'disabled' : ''} class="px-1.5 py-0.5 rounded bg-gray-800 hover:bg-gray-700 disabled:opacity-30 text-gray-300 border border-gray-700">↓</button>
+                </div>
+            </div>
+        `).join('');
+    }
+
+    window.toggleOverviewWidget = async function (id, visible) {
+        const layout = getOverviewLayout().map(x => x.id === id ? { ...x, visible } : x);
+        await saveOverviewLayout(layout);
+        renderOverviewCustomizerList();
+    };
+
+    window.moveOverviewWidget = async function (id, dir) {
+        const layout = getOverviewLayout();
+        const idx = layout.findIndex(x => x.id === id);
+        const target = idx + dir;
+        if (idx < 0 || target < 0 || target >= layout.length) return;
+        [layout[idx], layout[target]] = [layout[target], layout[idx]];
+        await saveOverviewLayout(layout);
+        renderOverviewCustomizerList();
+    };
+
+    window.resetOverviewLayout = async function () {
+        await saveOverviewLayout(DEFAULT_OVERVIEW_LAYOUT.map(d => ({ ...d })));
+        renderOverviewCustomizerList();
+        if (typeof showToast === 'function') showToast('Overview layout reset to default', 'info');
+    };
+
+    // =========================================================================
+    // 26. BACKUP HEALTH & INTEGRITY MONITOR (#40)
+    // =========================================================================
+    function fmtRelativeIso(isoStr) {
+        if (!isoStr) return 'Never';
+        const ts = Date.parse(isoStr);
+        if (isNaN(ts)) return isoStr;
+        const hrs = (Date.now() - ts) / 3600000;
+        if (hrs < 1) return 'Just now';
+        if (hrs < 24) return `${Math.round(hrs)}h ago`;
+        const days = Math.floor(hrs / 24);
+        return `${days}d ago`;
+    }
+
+    window.refreshBackupHealth = async function (showDoneToast = false) {
+        const pill = document.getElementById('bb-health-pill');
+        const body = document.getElementById('bb-backup-health-body');
+        if (!body) return;
+        try {
+            if (!window.__TAURI__ || !window.__TAURI__.core) return;
+            const h = await window.__TAURI__.core.invoke('get_backup_health');
+            if (pill) {
+                if (h.overallStatus === 'healthy') {
+                    pill.textContent = 'Healthy';
+                    pill.className = 'text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/35';
+                } else if (h.overallStatus === 'warning') {
+                    pill.textContent = 'Warning';
+                    pill.className = 'text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/35';
+                } else {
+                    pill.textContent = 'Needs Attention';
+                    pill.className = 'text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/35';
+                }
+            }
+            const snapText = h.latestSnapshotName
+                ? `${h.latestSnapshotAgeHours < 1 ? 'Just now' : h.latestSnapshotAgeHours < 24 ? `${Math.round(h.latestSnapshotAgeHours)}h ago` : `${Math.floor(h.latestSnapshotAgeHours / 24)}d ago`} (${h.snapshotCount} saved, ${h.latestSnapshotValid ? 'JSON OK' : 'Invalid'})`
+                : 'None yet';
+            const driveText = h.driveConnected ? fmtRelativeIso(h.lastDriveSyncAt) : 'Not connected';
+            const attachText = h.missingAttachmentCount > 0
+                ? `<span class="text-rose-400 font-semibold">⚠ ${h.missingAttachmentCount} missing of ${h.totalAttachmentRefs}</span>`
+                : `<span class="text-emerald-400">${h.totalAttachmentRefs} verified</span>`;
+            const issuesHtml = Array.isArray(h.issues) && h.issues.length > 0
+                ? `<div class="pt-1.5 mt-1.5 border-t border-gray-700/60 space-y-1">${h.issues.map(msg => `<div class="text-[11px] text-amber-300">• ${escapeHtml(msg)}</div>`).join('')}</div>`
+                : '';
+
+            body.innerHTML = `
+                <div class="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+                    <span class="text-gray-400">Active Profile JSON</span><span class="font-mono text-right ${h.configValid ? 'text-emerald-400' : 'text-rose-400'}">${h.configValid ? '✓ Valid' : '✗ Error'}</span>
+                    <span class="text-gray-400">Latest Local Snapshot</span><span class="font-mono text-right text-gray-200">${escapeHtml(snapText)}</span>
+                    <span class="text-gray-400">Google Drive Sync</span><span class="font-mono text-right text-gray-200">${escapeHtml(driveText)}</span>
+                    <span class="text-gray-400">Last ZIP Export</span><span class="font-mono text-right text-gray-200">${escapeHtml(fmtRelativeIso(h.lastZipExportAt))}</span>
+                    <span class="text-gray-400">Last Encrypted (.bbenc)</span><span class="font-mono text-right text-gray-200">${escapeHtml(fmtRelativeIso(h.lastEncryptedExportAt))}</span>
+                    <span class="text-gray-400">Photos &amp; PDFs</span><span class="font-mono text-right">${attachText}</span>
+                </div>
+                ${issuesHtml}
+            `;
+            if (showDoneToast && typeof showToast === 'function') {
+                showToast(h.overallStatus === 'healthy' ? 'Backup integrity check passed!' : 'Integrity check complete — review warnings in Backup Health', h.overallStatus === 'healthy' ? 'success' : 'info');
+            }
+        } catch (err) {
+            body.innerHTML = `<span class="text-rose-400 text-[11px]">Health check failed: ${escapeHtml(String(err))}</span>`;
+        }
+    };
+
     // Restore overview pane toggle & initial snapshot list
     setTimeout(() => {
         initSplitResizer();
         if (localStorage.getItem('bb_privacy_mode') === '1') {
             window.togglePrivacyMode(true);
         }
+        if (localStorage.getItem('bb_work_hours_lens') === '1') {
+            window.toggleWorkHoursLens(true);
+        }
+        window.applyOverviewLayout();
         window.applyZeroValueMuting();
         window.loadAppPreferences();
         if (localStorage.getItem('bb_overview_hidden') === '1') {
             window.toggleOverviewPane(true);
         }
         window.loadLocalSnapshots();
+        window.refreshBackupHealth(false);
         window.loadStorageDiagnostics();
         window.loadSettingsPdfTemplates();
         window.syncSandboxDefaults();

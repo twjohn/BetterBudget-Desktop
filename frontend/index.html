@@ -403,6 +403,9 @@
             </button>
 
             <button id="bb-quick-add-btn" onclick="openQuickAddModal()" class="flex-shrink-0 px-2 py-1 mr-1 rounded text-[11px] font-semibold text-brand-300 hover:text-white bg-brand-600/20 hover:bg-brand-600/40 border border-brand-500/30 transition" title="Quick Add Purchase, Balance, or Expense (Ctrl+N)">+ Quick Add</button>
+            <button id="bb-work-hours-btn" onclick="toggleWorkHoursLens()" class="flex-shrink-0 p-1.5 mr-1 rounded text-gray-400 hover:text-white hover:bg-gray-800 transition" title="Hours of Work Lens — Show prices in net work hours">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+            </button>
             <button id="bb-privacy-btn" onclick="togglePrivacyMode()" class="flex-shrink-0 p-1.5 mr-1 rounded text-gray-400 hover:text-white hover:bg-gray-800 transition" title="Privacy / Discreet Mode — Blur Balances (Ctrl+Shift+H)">
                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
             </button>
@@ -1160,7 +1163,7 @@
                                 <div id="bb-update-status-box" class="mb-5 flex flex-wrap items-center justify-between gap-3 text-[11px] bg-gray-900/70 border border-gray-700/70 rounded-lg px-3.5 py-2.5">
                                     <div class="flex flex-wrap items-center gap-2.5 min-w-0">
                                         <span id="bb-update-status-dot" class="w-2 h-2 rounded-full bg-gray-500 shrink-0"></span>
-                                        <span id="bb-app-version-label" class="text-[11px] font-mono font-bold text-brand-300 bg-brand-500/10 border border-brand-500/25 px-1.5 py-0.5 rounded shrink-0">v0.13.0</span>
+                                        <span id="bb-app-version-label" class="text-[11px] font-mono font-bold text-brand-300 bg-brand-500/10 border border-brand-500/25 px-1.5 py-0.5 rounded shrink-0">v0.14.0</span>
                                         <span id="bb-update-status-text" class="font-mono text-gray-300 truncate">Checking update status...</span>
                                         <span id="bb-update-checked-at" class="text-[10px] font-mono text-gray-500 shrink-0"></span>
                                     </div>
@@ -1563,6 +1566,10 @@
                                                 <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
                                                 Prune Orphaned Images (Local & Cloud)
                                             </button>
+                                            <button type="button" onclick="openPurchaseDupScanner()" class="w-full text-left px-3 py-2 rounded bg-amber-500/10 border border-amber-500/30 hover:bg-amber-500/20 text-amber-300 text-xs transition flex items-center">
+                                                <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
+                                                Scan Duplicate Purchases &amp; Expenses
+                                            </button>
                                         </div>
 
                                         <!-- Auto-Sync & Snapshot Controls (#6) -->
@@ -1623,14 +1630,29 @@
                                         </div>
                                     </div>
 
-                                    <!-- Right Col: Local Exports + Restore -->
+                                    <!-- Right Col: Backup Health + Local Exports + Restore -->
                                     <div class="flex flex-col space-y-5">
+                                        <!-- Backup Health & Integrity Monitor (#40) -->
+                                        <div id="bb-backup-health-card" class="bg-gray-800/50 p-4 rounded-lg border border-gray-700 space-y-2.5">
+                                            <div class="flex items-center justify-between gap-2 border-b border-gray-700/50 pb-1.5">
+                                                <div class="flex items-center gap-2">
+                                                    <h3 class="text-sm font-bold text-gray-300 uppercase tracking-wider">Backup Health</h3>
+                                                    <span id="bb-health-pill" class="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-gray-900 text-gray-400 border border-gray-700">Checking...</span>
+                                                </div>
+                                                <button type="button" onclick="refreshBackupHealth(true)" class="text-[10px] px-2 py-0.5 rounded bg-gray-900 hover:bg-gray-700 text-brand-300 border border-gray-700 font-semibold transition">Verify Now</button>
+                                            </div>
+                                            <div id="bb-backup-health-body" class="text-xs text-gray-400 space-y-1.5">Running integrity check...</div>
+                                        </div>
+
                                         <!-- Local Exports -->
                                         <div class="bg-gray-800/50 p-4 rounded-lg border border-gray-700 space-y-3">
                                             <h3 class="text-sm font-bold text-gray-300 uppercase tracking-wider border-b border-gray-700/50 pb-1.5">Local Exports</h3>
                                             <div class="space-y-2.5">
                                                 <button onclick="downloadFile('/api/export/all', 'budget_complete_export.zip')" class="w-full flex items-center justify-center px-3 py-2.5 rounded bg-brand-600/20 hover:bg-brand-600/40 text-brand-300 text-xs font-semibold transition border border-brand-500/20 shadow-sm">
                                                     <svg class="w-4 h-4 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg> Export Complete Backup (ZIP)
+                                                </button>
+                                                <button type="button" onclick="openEncryptedBackupModal('export')" class="w-full flex items-center justify-center px-3 py-2 rounded bg-amber-600/20 hover:bg-amber-600/35 text-amber-300 text-xs font-semibold transition border border-amber-500/30 shadow-sm">
+                                                    <svg class="w-4 h-4 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path></svg> Export AES-256 Encrypted Backup (.bbenc)
                                                 </button>
                                                 <div class="grid grid-cols-3 gap-2">
                                                     <button onclick="downloadFile('/api/export/excel', 'budget_export.xlsx')" class="flex items-center justify-center px-2 py-2 rounded bg-gray-900 hover:bg-gray-700 text-gray-300 text-[11px] font-medium transition border border-gray-700">
@@ -1659,6 +1681,12 @@
                                                     Restore Local ZIP
                                                     <input type="file" accept=".zip" class="hidden" onchange="handleLocalRestore(this)">
                                                 </label>
+
+                                                <!-- Encrypted Backup Restore (.bbenc) -->
+                                                <button type="button" onclick="openEncryptedBackupModal('restore')" class="w-full flex items-center justify-center px-3 py-2.5 rounded bg-amber-600/20 hover:bg-amber-600/35 text-amber-300 text-[11px] font-semibold transition border border-amber-500/30 shadow-sm">
+                                                    <svg class="w-4 h-4 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path></svg>
+                                                    Restore Encrypted (.bbenc)
+                                                </button>
 
                                                 <!-- Cloud Restore Modal Trigger -->
                                                 <button onclick="openCloudRestoreModal()" class="w-full flex items-center justify-center px-3 py-2.5 rounded bg-cyan-600/20 hover:bg-cyan-600/40 text-cyan-300 text-[11px] font-semibold transition border border-cyan-500/20 shadow-sm">
@@ -1699,9 +1727,16 @@
                     </div>
                     <!-- Right Sidebar: Independent Scrollable Overview Panel -->
                     <div id="right-overview-sidebar" class="lg:col-span-5 lg:h-full lg:overflow-hidden flex flex-col pb-6 lg:pb-0 transition-all duration-300">
-                        <div id="overview-content-wrapper" class="bg-gradient-to-r from-gray-900 via-gray-800 to-gray-900 p-5 rounded-xl shadow-lg border border-gray-700/80 lg:h-full lg:overflow-y-auto w-full">
+                        <div id="overview-content-wrapper" class="bg-gradient-to-r from-gray-900 via-gray-800 to-gray-900 p-5 rounded-xl shadow-lg border border-gray-700/80 lg:h-full lg:overflow-y-auto w-full flex flex-col">
+                            <!-- Overview Layout Customizer Trigger (#37) -->
+                            <div class="flex items-center justify-end mb-1.5 -mt-1" style="order: -1;">
+                                <button type="button" onclick="openOverviewCustomizer()" class="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400 hover:text-brand-300 px-2 py-0.5 rounded border border-transparent hover:border-gray-700 hover:bg-gray-800/60 transition" title="Show, hide, or reorder Overview dashboard sections">
+                                    <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"></path></svg>
+                                    Customize Layout
+                                </button>
+                            </div>
                             <!-- EDITORIAL HERO LEDGER STRIP -->
-                            <div id="bb-editorial-hero" class="pb-4 mb-5 border-b border-gray-700/70">
+                            <div id="bb-editorial-hero" data-ov-widget="hero" class="pb-4 mb-5 border-b border-gray-700/70">
                                 <div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
                                     <div class="min-w-0">
                                         <div class="text-[10px] uppercase tracking-[0.14em] text-gray-400 mb-1">Total Net Worth</div>
@@ -1753,6 +1788,7 @@
                                 </div>
                             </div>
 
+                            <div id="bb-ov-ledger-section" data-ov-widget="ledger">
                             <h2 class="text-xs uppercase tracking-[0.14em] text-gray-400 font-medium mb-3">Financial Statement & Net Worth</h2>
 
                             <div id="bb-unified-ledger-card" class="bb-ledger-grid grid grid-cols-1 md:grid-cols-2 gap-4 text-sm font-medium bg-gray-900/30 p-3.5 rounded-lg border border-gray-700/40">
@@ -1919,9 +1955,10 @@
                                 </div>
 
                             </div>
+                            </div>
 
                             <!-- Retirement Projection Card -->
-                            <div class="mt-3 bg-gray-900/40 p-3 rounded-lg border border-gray-700/50 flex flex-col space-y-3">
+                            <div id="bb-ov-retirement-card" data-ov-widget="retirement" class="mt-3 bg-gray-900/40 p-3 rounded-lg border border-gray-700/50 flex flex-col space-y-3">
                                 <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center border-b border-gray-700/60 pb-2 mb-2 gap-2">
                                     <span class="text-xs font-bold text-blue-300 uppercase tracking-wider flex items-center">
                                         <svg class="w-3.5 h-3.5 mr-1.5 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"></path></svg>

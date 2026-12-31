@@ -1,6 +1,6 @@
 [package]
 name = "betterbudget-tauri"
-version = "0.13.0"
+version = "0.14.0"
 edition = "2021"
 description = "BetterBudget native Tauri v2 desktop application"
 
@@ -23,6 +23,7 @@ zip = "2"
 rust_xlsxwriter = "0.84"
 rfd = "0.15"
 argon2 = "0.5"
+aes-gcm = "0.10"
 sha2 = "0.10"
 totp-rs = { version = "5", features = ["gen_secret"] }
 qrcode = "0.14"
