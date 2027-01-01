@@ -1746,6 +1746,12 @@ window.openCardPriceHistoryModal = function (assetId) {
     ov.classList.remove('hidden');
 };
 
+function fmtCardPrice(n) {
+    const num = Number(n) || 0;
+    const sign = num < 0 ? '-' : '';
+    return `${sign}$${Math.abs(num).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
 function renderCardPriceHistoryModalContent(asset) {
     const sortedAsc = [...(asset.priceHistory || [])].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
     const sortedDesc = [...sortedAsc].reverse();
@@ -1765,65 +1771,69 @@ function renderCardPriceHistoryModalContent(asset) {
         kpiEl.innerHTML = `
             <div class="bg-gray-900/70 border border-gray-700/70 rounded px-3 py-2">
                 <div class="text-[9px] uppercase tracking-wider text-gray-400">Current Unit</div>
-                <div class="font-mono font-bold text-white mt-0.5">${formatCurrency(curPrice)}</div>
+                <div class="font-mono font-bold text-white mt-0.5">${fmtCardPrice(curPrice)}</div>
             </div>
             <div class="bg-gray-900/70 border border-gray-700/70 rounded px-3 py-2">
                 <div class="text-[9px] uppercase tracking-wider text-gray-400">All-Time Low</div>
-                <div class="font-mono font-semibold text-gray-200 mt-0.5">${formatCurrency(minPrice)}</div>
+                <div class="font-mono font-semibold text-gray-200 mt-0.5">${fmtCardPrice(minPrice)}</div>
             </div>
             <div class="bg-gray-900/70 border border-gray-700/70 rounded px-3 py-2">
                 <div class="text-[9px] uppercase tracking-wider text-gray-400">All-Time High</div>
-                <div class="font-mono font-semibold text-gray-200 mt-0.5">${formatCurrency(maxPrice)}</div>
+                <div class="font-mono font-semibold text-gray-200 mt-0.5">${fmtCardPrice(maxPrice)}</div>
             </div>
             <div class="bg-gray-900/70 border border-gray-700/70 rounded px-3 py-2">
                 <div class="text-[9px] uppercase tracking-wider text-gray-400">Total Change</div>
-                <div class="font-mono font-bold ${diffClass} mt-0.5">${sign}${formatCurrency(diff)} (${sign}${pct.toFixed(1)}%)</div>
+                <div class="font-mono font-bold ${diffClass} mt-0.5">${sign}${fmtCardPrice(diff)} (${sign}${pct.toFixed(1)}%)</div>
             </div>
         `;
     }
 
     const canvas = document.getElementById('bb-card-hist-canvas');
     if (canvas && typeof Chart !== 'undefined') {
-        if (cardHistoryChartInstance) {
-            cardHistoryChartInstance.destroy();
-            cardHistoryChartInstance = null;
-        }
-        const up = diff >= 0;
-        const lineColor = up ? '#6BBF9B' : '#DF7A66';
-        cardHistoryChartInstance = new Chart(canvas.getContext('2d'), {
-            type: 'line',
-            data: {
-                labels: sortedAsc.map(x => x.date),
-                datasets: [{
-                    label: 'Unit Market Price',
-                    data: prices,
-                    borderColor: lineColor,
-                    backgroundColor: up ? 'rgba(107, 191, 155, 0.14)' : 'rgba(223, 122, 102, 0.14)',
-                    borderWidth: 2,
-                    pointRadius: 3.5,
-                    pointHoverRadius: 5,
-                    tension: 0.25,
-                    fill: true
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                interaction: { mode: 'index', axis: 'x', intersect: false },
-                plugins: {
-                    legend: { display: false },
-                    tooltip: {
-                        callbacks: {
-                            label: (ctx) => ` ${formatCurrency(ctx.parsed.y)}`
-                        }
-                    }
-                },
-                scales: {
-                    x: { ticks: { color: '#9ca3af', font: { size: 10 } }, grid: { color: 'rgba(255,255,255,0.05)' } },
-                    y: { ticks: { color: '#9ca3af', font: { size: 10 }, callback: (v) => '$' + v }, grid: { color: 'rgba(255,255,255,0.06)' } }
-                }
+        try {
+            if (cardHistoryChartInstance) {
+                cardHistoryChartInstance.destroy();
+                cardHistoryChartInstance = null;
             }
-        });
+            const up = diff >= 0;
+            const lineColor = up ? '#6BBF9B' : '#DF7A66';
+            cardHistoryChartInstance = new Chart(canvas.getContext('2d'), {
+                type: 'line',
+                data: {
+                    labels: sortedAsc.map(x => x.date),
+                    datasets: [{
+                        label: 'Unit Market Price',
+                        data: prices,
+                        borderColor: lineColor,
+                        backgroundColor: up ? 'rgba(107, 191, 155, 0.14)' : 'rgba(223, 122, 102, 0.14)',
+                        borderWidth: 2,
+                        pointRadius: 3.5,
+                        pointHoverRadius: 5,
+                        tension: 0.25,
+                        fill: true
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: { mode: 'index', axis: 'x', intersect: false },
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: {
+                            callbacks: {
+                                label: (ctx) => ` ${fmtCardPrice(ctx.parsed.y)}`
+                            }
+                        }
+                    },
+                    scales: {
+                        x: { ticks: { color: '#9ca3af', font: { size: 10 } }, grid: { color: 'rgba(255,255,255,0.05)' } },
+                        y: { ticks: { color: '#9ca3af', font: { size: 10 }, callback: (v) => '$' + v }, grid: { color: 'rgba(255,255,255,0.06)' } }
+                    }
+                }
+            });
+        } catch (err) {
+            console.error('Card history chart error:', err);
+        }
     }
 
     if (listEl) {
@@ -1834,7 +1844,7 @@ function renderCardPriceHistoryModalContent(asset) {
                 <div class="flex items-center justify-between gap-2 px-3 py-2 bg-gray-900/40 text-xs">
                     <span class="font-mono text-gray-300">${escapeHtml(h.date)}</span>
                     <div class="flex items-center gap-2">
-                        <span class="font-mono font-semibold text-emerald-300">${formatCurrency(h.price)}</span>
+                        <span class="font-mono font-semibold text-emerald-300">${fmtCardPrice(h.price)}</span>
                         <button type="button" onclick="deleteCardPriceHistoryEntry('${asset.id}', '${escapeHtml(h.date)}')" class="text-gray-500 hover:text-rose-400 px-1" title="Remove entry">✕</button>
                     </div>
                 </div>
