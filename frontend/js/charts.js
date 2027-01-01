@@ -552,6 +552,7 @@ function updateRetirementChart(timelineData) {
             <td class="p-1.5 text-right text-blue-400">${fmt(t.employee_401k)}</td>
             <td class="p-1.5 text-right text-amber-400">${fmt(t.employer_401k)}</td>
             <td class="p-1.5 text-right text-purple-400">${fmt(t.ira_contrib)}</td>
+            <td class="p-1.5 text-right text-pink-400">${fmt(t.ira_match || 0)}</td>
             <td class="p-1.5 text-right text-emerald-400">${fmt(t.returns_401k)}</td>
             <td class="p-1.5 text-right text-teal-400">${fmt(t.returns_ira)}</td>
         </tr>
@@ -616,6 +617,13 @@ function updateRetirementChart(timelineData) {
                 data: timelineData.map(t => t.ira_contrib),
                 borderColor: '#B49CD9',
                 backgroundColor: 'rgba(180, 156, 217, 0.35)',
+                borderWidth: 1.5, fill: true, tension: 0.28, pointRadius: 0, pointHoverRadius: 4
+            },
+            {
+                label: 'IRA Match',
+                data: timelineData.map(t => t.ira_match || 0),
+                borderColor: '#E58BB5',
+                backgroundColor: 'rgba(229, 139, 181, 0.35)',
                 borderWidth: 1.5, fill: true, tension: 0.28, pointRadius: 0, pointHoverRadius: 4
             },
             {

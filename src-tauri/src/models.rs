@@ -195,6 +195,8 @@ pub struct RetirementData {
     pub tax_category: String,
     #[serde(default)]
     pub lumpsums: Vec<IraLumpSumItem>,
+    #[serde(default, deserialize_with = "de_decimal_or_zero")]
+    pub match_rate: Decimal,
 }
 
 impl Default for RetirementData {
@@ -204,6 +206,7 @@ impl Default for RetirementData {
             value: Decimal::ZERO,
             tax_category: "traditional".to_string(),
             lumpsums: Vec::new(),
+            match_rate: Decimal::ZERO,
         }
     }
 }
@@ -621,6 +624,8 @@ pub struct RetirementProjectionSettings {
         deserialize_with = "de_decimal_or_zero"
     )]
     pub employer_match_rate: Decimal,
+    #[serde(default, deserialize_with = "de_decimal_or_zero")]
+    pub ira_match_rate: Decimal,
     #[serde(default)]
     pub enable_salary_growth: bool,
     #[serde(
@@ -655,6 +660,7 @@ impl Default for RetirementProjectionSettings {
             current_ira_balance: Decimal::ZERO,
             employer_match_limit: dec!(3),
             employer_match_rate: dec!(100),
+            ira_match_rate: Decimal::ZERO,
             enable_salary_growth: false,
             salary_growth_rate: dec!(2),
             current_salary: Decimal::ZERO,

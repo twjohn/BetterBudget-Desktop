@@ -292,6 +292,7 @@ pub fn calculate_budget_cmd(
             "monthly_deductions_total": calc.monthly_deductions_total,
             "ira_monthly_cash_flow": calc.ira_monthly_cash_flow,
             "raw_annual_ira": calc.raw_annual_ira,
+            "ira_match_annual": calc.ira_match_annual,
             "taxable_income_monthly": calc.taxable_income_monthly,
             "taxes": calc.taxes,
             "net_income": calc.net_income,

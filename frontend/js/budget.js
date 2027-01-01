@@ -202,6 +202,8 @@ async function initializeApplication() {
             document.getElementById('ira-value').value = d.deductions?.ira?.value || 0;
             document.getElementById('ira-type').value = d.deductions?.ira?.type || 'flat';
             document.getElementById('ira-tax-type').value = d.deductions?.ira?.taxCategory || 'traditional';
+            const loadedIraMatch = d.deductions?.ira?.matchRate ?? d.retirementSettings?.iraMatchRate ?? 0;
+            if (document.getElementById('ira-match-rate')) document.getElementById('ira-match-rate').value = loadedIraMatch;
 
             document.getElementById('savings-value').value = d.deductions?.savings?.value || 0;
             document.getElementById('savings-type').value = d.deductions?.savings?.type || 'percentage';
@@ -232,6 +234,7 @@ async function initializeApplication() {
                 if(document.getElementById('ret-start-401k')) document.getElementById('ret-start-401k').value = rs.current401kBalance ?? 0;
                 if(document.getElementById('ret-employer-match-limit')) document.getElementById('ret-employer-match-limit').value = rs.employerMatchLimit ?? 3.0;
                 if(document.getElementById('ret-employer-match-rate')) document.getElementById('ret-employer-match-rate').value = rs.employerMatchRate ?? 100;
+                if(document.getElementById('ret-ira-match-rate')) document.getElementById('ret-ira-match-rate').value = rs.iraMatchRate ?? d.deductions?.ira?.matchRate ?? 0;
                 if(document.getElementById('ret-start-ira')) document.getElementById('ret-start-ira').value = rs.currentIraBalance ?? 0;
                 if(document.getElementById('ret-enable-growth')) document.getElementById('ret-enable-growth').checked = rs.enableSalaryGrowth ?? false;
                 if(document.getElementById('ret-salary-growth')) document.getElementById('ret-salary-growth').value = rs.salaryGrowthRate ?? 2.0;
@@ -3759,6 +3762,22 @@ if (document.getElementById('card-total-assets')) document.getElementById('card-
         if (retEmpMatchLimitEl) retEmpMatchLimitEl.value = 100;
     }
     const retEmployerMatchRate = parseFloat(document.getElementById('ret-employer-match-rate')?.value) || 0;
+    const retIraMatchRate = Math.max(0, parseFloat(document.getElementById('ret-ira-match-rate')?.value) || 0);
+
+    // Update live annual IRA match badges (Income & Cash Flow Statement)
+    const iraMatchInputPct = Math.max(0, parseFloat(document.getElementById('ira-match-rate')?.value) || 0);
+    const iraEligibleAnnual = Math.min(rawAnnualIra, limitIra);
+    const iraMatchAnnualVal = iraEligibleAnnual * (iraMatchInputPct / 100.0);
+    const iraMatchBadge = document.getElementById('ira-match-annual-badge');
+    if (iraMatchBadge) {
+        iraMatchBadge.textContent = `+${fmt(iraMatchAnnualVal)}/yr`;
+        iraMatchBadge.classList.toggle('hidden', iraMatchAnnualVal <= 0);
+    }
+    const yearIraMatchEl = document.getElementById('year-ira-match');
+    if (yearIraMatchEl) {
+        yearIraMatchEl.textContent = `+${fmt(iraMatchAnnualVal)}/yr match`;
+        yearIraMatchEl.classList.toggle('hidden', iraMatchAnnualVal <= 0);
+    }
 
     const retEnableGrowth = document.getElementById('ret-enable-growth')?.checked || false;
     const retSalaryGrowth = parseFloat(document.getElementById('ret-salary-growth')?.value) || 2.0;
@@ -3843,6 +3862,7 @@ if (document.getElementById('card-total-assets')) document.getElementById('card-
     let cum401kEmployee = retStart401k;
     let cum401kEmployer = 0.0;
     let cumIra = retStartIra;
+    let cumIraMatch = 0.0;
 
     let currentSalaryProj = baseSalary;
     const growthRate = retEnableGrowth ? (retSalaryGrowth / 100.0) : 0.0;
@@ -3878,6 +3898,7 @@ if (document.getElementById('card-total-assets')) document.getElementById('card-
         }
 
         let grossIraInterval = currentSalaryProj / pIra;
+        let yearIraContrib = 0.0;
         for (let i = 0; i < pIra; i++) {
             let mIra = (retIraType === "percentage")
                 ? grossIraInterval * (Math.min(retIraContrib, 100) / 100.0)
@@ -3887,13 +3908,18 @@ if (document.getElementById('card-total-assets')) document.getElementById('card-
             mIra = Math.min(mIra, remainingIraLimit);
             remainingIraLimit -= mIra;
 
+            yearIraContrib += mIra;
             cumIra += mIra;
             fvIra = (fvIra + mIra) * (1 + rIra);
         }
+        // Per-year IRA contribution match (does not count against IRS annual limit)
+        let yearIraMatch = yearIraContrib * (retIraMatchRate / 100.0);
+        cumIraMatch += yearIraMatch;
+        fvIra += yearIraMatch;
 
         let totalBal = fv401k + fvIra;
         let returns401k = Math.max(0, fv401k - cum401kEmployee - cum401kEmployer);
-        let returnsIra = Math.max(0, fvIra - cumIra);
+        let returnsIra = Math.max(0, fvIra - cumIra - cumIraMatch);
 
         instantTimeline.push({
             age: retCurrentAge + yr,
@@ -3903,6 +3929,7 @@ if (document.getElementById('card-total-assets')) document.getElementById('card-
             employee_401k: cum401kEmployee,
             employer_401k: cum401kEmployer,
             ira_contrib: cumIra,
+            ira_match: cumIraMatch,
             returns_401k: returns401k,
             returns_ira: returnsIra
         });
@@ -3927,6 +3954,15 @@ if (document.getElementById('card-total-assets')) document.getElementById('card-
         scheduleBackgroundSync();
     }
 }
+
+window.syncIraMatchRate = function (sourceId) {
+    const src = document.getElementById(sourceId);
+    if (!src) return;
+    const otherId = sourceId === 'ira-match-rate' ? 'ret-ira-match-rate' : 'ira-match-rate';
+    const other = document.getElementById(otherId);
+    if (other) other.value = src.value;
+    calculateAndUpdateUI();
+};
 
 // --- GLOBAL INPUT EVENT LISTENER ---
 // Replaces the old `#input-container` listener so inputs in the right sidebar (Retirement Projections) also trigger reactive updates instantly.

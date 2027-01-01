@@ -635,7 +635,7 @@ async function forceSync() {
         },
         deductions: {
             "401k": { type: getStr('401k-type'), value: getVal('401k-value'), taxCategory: getStr('401k-tax-type') },
-            ira: { type: getStr('ira-type'), value: getVal('ira-value'), taxCategory: getStr('ira-tax-type'), lumpsums: iraLumpSumsData },
+            ira: { type: getStr('ira-type'), value: getVal('ira-value'), taxCategory: getStr('ira-tax-type'), matchRate: getVal('ira-match-rate'), lumpsums: iraLumpSumsData },
             savings: { type: getStr('savings-type'), value: getVal('savings-value') },
             monthlyDeductions: monthlyDeductionsData
         },
@@ -656,6 +656,7 @@ async function forceSync() {
             currentIraBalance: parseFloat(document.getElementById('ret-start-ira')?.value) || 0,
             employerMatchLimit: parseFloat(document.getElementById('ret-employer-match-limit')?.value) || 0,
             employerMatchRate: parseFloat(document.getElementById('ret-employer-match-rate')?.value) || 0,
+            iraMatchRate: parseFloat(document.getElementById('ret-ira-match-rate')?.value) || 0,
             enableSalaryGrowth: document.getElementById('ret-enable-growth')?.checked || false,
             salaryGrowthRate: parseFloat(document.getElementById('ret-salary-growth')?.value) || 2.0,
             currentSalary: parseFloat(document.getElementById('ret-current-salary')?.value) || 0,

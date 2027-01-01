@@ -17,6 +17,7 @@ pub struct ProjectionPoint {
     pub employee_401k: Decimal,
     pub employer_401k: Decimal,
     pub ira_contrib: Decimal,
+    pub ira_match: Decimal,
     pub returns_401k: Decimal,
     pub returns_ira: Decimal,
 }
@@ -41,6 +42,7 @@ pub struct BudgetCalculations {
     pub monthly_deductions_total: Decimal,
     pub ira_monthly_cash_flow: Decimal,
     pub raw_annual_ira: Decimal,
+    pub ira_match_annual: Decimal,
     pub taxable_income_monthly: Decimal,
     pub taxes: Decimal,
     pub net_income: Decimal,
@@ -139,6 +141,9 @@ pub fn calculate_budget(config: &mut BudgetConfig, today_date: &str) -> BudgetCa
             (raw, raw.min(active_limits.ira), monthly)
         }
     };
+
+    let ira_match_rate_pct = config.deductions.ira.match_rate.max(Decimal::ZERO);
+    let ira_match_annual = annual_ira_tax_limit * (ira_match_rate_pct / hundred);
 
     // --- Monthly Payroll Deductions (Pre-Tax & Post-Tax) ---
     let mut pretax_deductions_monthly = Decimal::ZERO;
@@ -283,6 +288,7 @@ pub fn calculate_budget(config: &mut BudgetConfig, today_date: &str) -> BudgetCa
         monthly_deductions_total: round2(monthly_deductions_total),
         ira_monthly_cash_flow: round2(ira_monthly_cash_flow),
         raw_annual_ira: round2(raw_annual_ira),
+        ira_match_annual: round2(ira_match_annual),
         taxable_income_monthly: round2(taxable_income),
         taxes: round2(taxes),
         net_income: round2(net_income),
@@ -383,6 +389,8 @@ pub fn calculate_retirement_projection(
         .unwrap_or(0.0)
         .clamp(0.0, 100.0);
     let match_rate_pct = rs.employer_match_rate.to_f64().unwrap_or(0.0).max(0.0);
+    let ira_match_rate_pct = rs.ira_match_rate.to_f64().unwrap_or(0.0).max(0.0);
+    let mut cum_ira_match = 0.0_f64;
 
     let to_dec2 = |v: f64| -> Decimal {
         round2(Decimal::try_from(v).unwrap_or(Decimal::ZERO))
@@ -397,6 +405,7 @@ pub fn calculate_retirement_projection(
         employee_401k: Decimal::ZERO,
         employer_401k: Decimal::ZERO,
         ira_contrib: Decimal::ZERO,
+        ira_match: Decimal::ZERO,
         returns_401k: Decimal::ZERO,
         returns_ira: Decimal::ZERO,
     });
@@ -426,6 +435,7 @@ pub fn calculate_retirement_projection(
         }
 
         let gross_ira_interval = current_salary_proj / (p_ira as f64);
+        let mut year_ira_contrib = 0.0_f64;
         for _ in 0..p_ira {
             let mut c_ira = if rs.contrib_ira_type == "percentage" {
                 gross_ira_interval * (contrib_ira_val.min(100.0) / 100.0)
@@ -435,15 +445,20 @@ pub fn calculate_retirement_projection(
             c_ira = c_ira.min(remaining_ira_limit).max(0.0);
             remaining_ira_limit -= c_ira;
 
+            year_ira_contrib += c_ira;
             cum_ira += c_ira;
             fv_ira = (fv_ira + c_ira) * (1.0 + r_ira);
         }
+        // Per-year IRA contribution match (does not count against IRS annual IRA limit)
+        let year_ira_match = year_ira_contrib * (ira_match_rate_pct / 100.0);
+        cum_ira_match += year_ira_match;
+        fv_ira += year_ira_match;
 
         current_salary_proj *= 1.0 + salary_growth;
 
         let returns_401k =
             (fv_401k - start_401k - cum_401k_employee - cum_401k_employer).max(0.0);
-        let returns_ira = (fv_ira - start_ira - cum_ira).max(0.0);
+        let returns_ira = (fv_ira - start_ira - cum_ira - cum_ira_match).max(0.0);
 
         timeline.push(ProjectionPoint {
             age: rs.current_age + yr + 1,
@@ -453,6 +468,7 @@ pub fn calculate_retirement_projection(
             employee_401k: to_dec2(cum_401k_employee),
             employer_401k: to_dec2(cum_401k_employer),
             ira_contrib: to_dec2(cum_ira),
+            ira_match: to_dec2(cum_ira_match),
             returns_401k: to_dec2(returns_401k),
             returns_ira: to_dec2(returns_ira),
         });
@@ -579,7 +595,8 @@ mod tests {
             "expenses": { "needs": [{ "id": "e1", "name": "Rent", "amount": 2000 }] }
         }"#;
         let mut cfg: BudgetConfig = serde_json::from_str(json).expect("legacy json should parse");
-        assert_eq!(cfg.limits.get("2026").unwrap().retirement_401k, dec!(23000));
+        let cur_yr = chrono::Local::now().format("%Y").to_string();
+        assert_eq!(cfg.limits.get(&cur_yr).unwrap().retirement_401k, dec!(23000));
         let res = calculate_budget(&mut cfg, "2026-10-05");
         assert_eq!(res.gross_monthly, dec!(7000.00));
         assert_eq!(res.needs_total, dec!(2000.00));
@@ -634,5 +651,33 @@ mod tests {
         // Net = 5000 - 250 (total deductions) - 960 (taxes) = 3790
         assert_eq!(res.net_income, dec!(3790.00));
         assert_eq!(res.remaining_balance, dec!(3790.00));
+    }
+
+    #[test]
+    fn test_ira_annual_contribution_match() {
+        let mut cfg = BudgetConfig {
+            active_year: "2026".into(),
+            ..Default::default()
+        };
+        cfg.income.yearly_salary = dec!(80000);
+        cfg.income.tax_rate = dec!(20);
+        cfg.deductions.ira.contrib_type = "flat".into();
+        cfg.deductions.ira.value = dec!(625); // $7,500/yr
+        cfg.deductions.ira.match_rate = dec!(3); // 3% annual IRA match = $225/yr
+        cfg.retirement_settings.current_age = 30;
+        cfg.retirement_settings.retirement_age = 32; // 2 years
+        cfg.retirement_settings.annual_return_rate_ira = dec!(0); // 0% return for exact verification
+        cfg.retirement_settings.contrib_ira = dec!(7500);
+        cfg.retirement_settings.contrib_ira_type = "flat".into();
+        cfg.retirement_settings.contrib_ira_freq = "yearly".into();
+        cfg.retirement_settings.ira_match_rate = dec!(3);
+
+        let res = calculate_budget(&mut cfg, "2026-10-05");
+        assert_eq!(res.ira_match_annual, dec!(225.00));
+        // Over 2 years at 0% return: 2 * (7500 + 225) = 15450
+        assert_eq!(res.retirement.fv_ira, dec!(15450.00));
+        let last = res.retirement.timeline.last().unwrap();
+        assert_eq!(last.ira_contrib, dec!(15000.00));
+        assert_eq!(last.ira_match, dec!(450.00));
     }
 }
