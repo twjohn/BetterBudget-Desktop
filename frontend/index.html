@@ -676,6 +676,23 @@
                                                         </div>
                                                     </div>
 
+                                                    <!-- 401k Employer Match Row -->
+                                                    <div class="flex flex-wrap items-center justify-between gap-2 pl-0 sm:pl-[60px] text-[11px]">
+                                                        <div class="flex flex-wrap items-center gap-1.5">
+                                                            <span class="text-gray-400">401k Match</span>
+                                                            <div class="relative w-16">
+                                                                <input type="number" step="1" min="0" max="200" id="401k-match-rate" value="100" oninput="sync401kMatchInputs('401k-match-rate')" class="w-full bg-gray-900 border border-gray-700 rounded py-0.5 pl-1.5 pr-4 text-xs text-emerald-300 font-mono text-right outline-none focus:border-brand-500" title="Employer 401k match rate % (e.g. 100% or 50%)">
+                                                                <span class="absolute right-1.5 top-0.5 text-gray-500 text-[10px]">%</span>
+                                                            </div>
+                                                            <span class="text-gray-500">up to</span>
+                                                            <div class="relative w-16">
+                                                                <input type="number" step="0.1" min="0" max="100" id="401k-match-limit" value="3" oninput="sync401kMatchInputs('401k-match-limit')" class="w-full bg-gray-900 border border-gray-700 rounded py-0.5 pl-1.5 pr-4 text-xs text-emerald-300 font-mono text-right outline-none focus:border-brand-500" title="Employer match cap as % of salary (e.g. 3% or 6%)">
+                                                                <span class="absolute right-1.5 top-0.5 text-gray-500 text-[10px]">%</span>
+                                                            </div>
+                                                        </div>
+                                                        <span id="401k-match-annual-badge" class="hidden font-mono text-[10px] font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/25 px-1.5 py-0.5 rounded">+$0.00/yr</span>
+                                                    </div>
+
                                                     <!-- IRA Row -->
                                                     <div class="flex flex-col space-y-1.5 bg-gray-900/30 sm:bg-transparent p-2.5 sm:p-0 rounded-lg border border-gray-700/40 sm:border-0 sm:grid sm:grid-cols-[54px_minmax(68px,1fr)_96px_74px] sm:gap-1.5 sm:items-center sm:space-y-0">
                                                         <label class="text-xs font-medium text-gray-400 sm:col-span-1">IRA</label>
@@ -1181,7 +1198,7 @@
                                 <div id="bb-update-status-box" class="mb-5 flex flex-wrap items-center justify-between gap-3 text-[11px] bg-gray-900/70 border border-gray-700/70 rounded-lg px-3.5 py-2.5">
                                     <div class="flex flex-wrap items-center gap-2.5 min-w-0">
                                         <span id="bb-update-status-dot" class="w-2 h-2 rounded-full bg-gray-500 shrink-0"></span>
-                                        <span id="bb-app-version-label" class="text-[11px] font-mono font-bold text-brand-300 bg-brand-500/10 border border-brand-500/25 px-1.5 py-0.5 rounded shrink-0">v0.16.0</span>
+                                        <span id="bb-app-version-label" class="text-[11px] font-mono font-bold text-brand-300 bg-brand-500/10 border border-brand-500/25 px-1.5 py-0.5 rounded shrink-0">v0.16.1</span>
                                         <span id="bb-update-status-text" class="font-mono text-gray-300 truncate">Checking update status...</span>
                                         <span id="bb-update-checked-at" class="text-[10px] font-mono text-gray-500 shrink-0"></span>
                                     </div>
@@ -1884,6 +1901,7 @@
                                             <div class="text-right leading-tight">
                                                 <div id="sum-401k" class="text-blue-400">-$0.00</div>
                                                 <div id="year-401k" class="text-[10px] text-gray-500/80">-$0.00/yr</div>
+                                                <div id="year-401k-match" class="hidden text-[10px] font-mono text-emerald-400">+$0.00/yr match</div>
                                             </div>
                                         </div>
                                         <div id="monthly-deductions-cashflow-row" class="flex justify-between items-center text-gray-400">
@@ -2074,14 +2092,14 @@
                                     <div class="flex flex-col">
                                         <label class="text-[10px] text-gray-400 mb-0.5">401k Match %</label>
                                         <div class="relative">
-                                            <input type="number" step="1" id="ret-employer-match-rate" value="100" oninput="calculateAndUpdateUI()" class="w-full bg-gray-800 border border-gray-700 rounded p-1 pr-4 text-xs text-white text-center outline-none focus:border-brand-500 font-mono">
+                                            <input type="number" step="1" id="ret-employer-match-rate" value="100" oninput="sync401kMatchInputs('ret-employer-match-rate')" class="w-full bg-gray-800 border border-gray-700 rounded p-1 pr-4 text-xs text-white text-center outline-none focus:border-brand-500 font-mono">
                                             <span class="absolute right-2 top-1 text-gray-500 text-[10px]">%</span>
                                         </div>
                                     </div>
                                     <div class="flex flex-col">
                                         <label class="text-[10px] text-gray-400 mb-0.5">401k Limit %</label>
                                         <div class="relative">
-                                            <input type="number" step="0.1" id="ret-employer-match-limit" value="3" oninput="calculateAndUpdateUI()" class="w-full bg-gray-800 border border-gray-700 rounded p-1 pr-4 text-xs text-white text-center outline-none focus:border-brand-500 font-mono">
+                                            <input type="number" step="0.1" id="ret-employer-match-limit" value="3" oninput="sync401kMatchInputs('ret-employer-match-limit')" class="w-full bg-gray-800 border border-gray-700 rounded p-1 pr-4 text-xs text-white text-center outline-none focus:border-brand-500 font-mono">
                                             <span class="absolute right-2 top-1 text-gray-500 text-[10px]">%</span>
                                         </div>
                                     </div>

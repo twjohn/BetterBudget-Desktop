@@ -234,6 +234,8 @@ async function initializeApplication() {
                 if(document.getElementById('ret-start-401k')) document.getElementById('ret-start-401k').value = rs.current401kBalance ?? 0;
                 if(document.getElementById('ret-employer-match-limit')) document.getElementById('ret-employer-match-limit').value = rs.employerMatchLimit ?? 3.0;
                 if(document.getElementById('ret-employer-match-rate')) document.getElementById('ret-employer-match-rate').value = rs.employerMatchRate ?? 100;
+                if(document.getElementById('401k-match-limit')) document.getElementById('401k-match-limit').value = rs.employerMatchLimit ?? 3.0;
+                if(document.getElementById('401k-match-rate')) document.getElementById('401k-match-rate').value = rs.employerMatchRate ?? 100;
                 if(document.getElementById('ret-ira-match-rate')) document.getElementById('ret-ira-match-rate').value = rs.iraMatchRate ?? d.deductions?.ira?.matchRate ?? 0;
                 if(document.getElementById('ret-start-ira')) document.getElementById('ret-start-ira').value = rs.currentIraBalance ?? 0;
                 if(document.getElementById('ret-enable-growth')) document.getElementById('ret-enable-growth').checked = rs.enableSalaryGrowth ?? false;
@@ -3764,7 +3766,23 @@ if (document.getElementById('card-total-assets')) document.getElementById('card-
     const retEmployerMatchRate = parseFloat(document.getElementById('ret-employer-match-rate')?.value) || 0;
     const retIraMatchRate = Math.max(0, parseFloat(document.getElementById('ret-ira-match-rate')?.value) || 0);
 
-    // Update live annual IRA match badges (Income & Cash Flow Statement)
+    // Update live annual 401k & IRA match badges (Income & Cash Flow Statement)
+    const empMatchRatePct = Math.max(0, parseFloat(document.getElementById('401k-match-rate')?.value ?? retEmployerMatchRate) || 0);
+    const empMatchLimitPct = Math.min(100, Math.max(0, parseFloat(document.getElementById('401k-match-limit')?.value ?? retEmployerMatchLimit) || 0));
+    const annual401kEligible = Math.min(deduction401k * 12.0, limit401k);
+    const annual401kMatchCap = (grossMonthly * 12.0) * (empMatchLimitPct / 100.0);
+    const annual401kMatchVal = Math.min(annual401kEligible, annual401kMatchCap) * (empMatchRatePct / 100.0);
+    const k401MatchBadge = document.getElementById('401k-match-annual-badge');
+    if (k401MatchBadge) {
+        k401MatchBadge.textContent = `+${fmt(annual401kMatchVal)}/yr`;
+        k401MatchBadge.classList.toggle('hidden', annual401kMatchVal <= 0);
+    }
+    const year401kMatchEl = document.getElementById('year-401k-match');
+    if (year401kMatchEl) {
+        year401kMatchEl.textContent = `+${fmt(annual401kMatchVal)}/yr match`;
+        year401kMatchEl.classList.toggle('hidden', annual401kMatchVal <= 0);
+    }
+
     const iraMatchInputPct = Math.max(0, parseFloat(document.getElementById('ira-match-rate')?.value) || 0);
     const iraEligibleAnnual = Math.min(rawAnnualIra, limitIra);
     const iraMatchAnnualVal = iraEligibleAnnual * (iraMatchInputPct / 100.0);
@@ -3960,6 +3978,21 @@ window.syncIraMatchRate = function (sourceId) {
     if (!src) return;
     const otherId = sourceId === 'ira-match-rate' ? 'ret-ira-match-rate' : 'ira-match-rate';
     const other = document.getElementById(otherId);
+    if (other) other.value = src.value;
+    calculateAndUpdateUI();
+};
+
+window.sync401kMatchInputs = function (sourceId) {
+    const src = document.getElementById(sourceId);
+    if (!src) return;
+    const pairs = {
+        '401k-match-rate': 'ret-employer-match-rate',
+        'ret-employer-match-rate': '401k-match-rate',
+        '401k-match-limit': 'ret-employer-match-limit',
+        'ret-employer-match-limit': '401k-match-limit'
+    };
+    const otherId = pairs[sourceId];
+    const other = otherId ? document.getElementById(otherId) : null;
     if (other) other.value = src.value;
     calculateAndUpdateUI();
 };
