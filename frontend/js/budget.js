@@ -1653,7 +1653,9 @@ function createAssetItemHtml(asset, isSubcategory = false, isTradingCard = false
         asset.enableCardDetails ||
         asset.cardSet || asset.cardNumber || asset.rarity || asset.grade
     );
-    const showGradedField = Boolean(asset.isGradedCard || (asset.grade && String(asset.grade).trim() !== ''));
+    const cleanGradeStr = String(asset.grade || '').trim();
+    const isRealGrade = cleanGradeStr !== '' && !/^(ungraded|raw|none|n\/a|na|-)$/i.test(cleanGradeStr);
+    const showGradedField = Boolean((asset.isGradedCard && isRealGrade) || isRealGrade);
 
     if (hasPartsList && asset.enablePartsList === undefined) asset.enablePartsList = true;
     if (hasAccessoriesList && asset.enableAccessoriesList === undefined) asset.enableAccessoriesList = true;
@@ -2336,21 +2338,42 @@ async function importCollectrCSV(catId, subCatId, inputElem) {
                 if (subCat) {
 
                     data.items.forEach(newItem => {
-                        const makeKey = (item) => [
+                        const baseKey = (item) => [
                             String(item.cardSet || "").trim().toLowerCase(),
                             String(item.cardNumber || "").trim().toLowerCase(),
                             String(item.rarity || "").trim().toLowerCase(),
-                            String(item.variance || "").trim().toLowerCase(),
+                            String(item.variance || "").trim().toLowerCase()
+                        ].join("|");
+                        const makeKey = (item) => [
+                            baseKey(item),
                             String(item.condition || item.grade || "").trim().toLowerCase()
                         ].join("|");
 
                         const newKey = makeKey(newItem);
                         let matchedExistingItem = subCat.items.find(existing => makeKey(existing) === newKey);
+                        // Also match existing card missing condition/grade (or stuck on "Ungraded") to backfill Card Condition
+                        if (!matchedExistingItem) {
+                            const newBase = baseKey(newItem);
+                            matchedExistingItem = subCat.items.find(existing => {
+                                if (baseKey(existing) !== newBase) return false;
+                                const exCond = String(existing.condition || "").trim();
+                                const exGrade = String(existing.grade || "").trim();
+                                return !exCond && (!exGrade || /^(ungraded|raw|none|n\/a|na|-)$/i.test(exGrade));
+                            });
+                        }
 
                         if (matchedExistingItem) {
                             matchedExistingItem.quantity = newItem.quantity || 1;
                             matchedExistingItem.marketPrice = newItem.marketPrice || 0;
                             matchedExistingItem.value = newItem.value || 0;
+                            if (newItem.condition) matchedExistingItem.condition = newItem.condition;
+                            if (newItem.grade) {
+                                matchedExistingItem.grade = newItem.grade;
+                                matchedExistingItem.isGradedCard = true;
+                            } else if (/^(ungraded|raw|none|n\/a|na|-)$/i.test(String(matchedExistingItem.grade || "").trim())) {
+                                matchedExistingItem.grade = "";
+                                matchedExistingItem.isGradedCard = false;
+                            }
                         } else {
                             subCat.items.unshift(newItem);
                         }

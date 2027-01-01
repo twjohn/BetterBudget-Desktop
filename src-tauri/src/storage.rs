@@ -1173,8 +1173,12 @@ impl StorageManager {
             let card_num = get_val(&rec, &["card number", "number", "card #"]);
             let rarity = get_val(&rec, &["rarity"]);
             let variance = get_val(&rec, &["variant", "variance", "finish", "printing", "foil"]);
-            let condition = get_val(&rec, &["card condition", "condition"]);
-            let grade = get_val(&rec, &["grade"]);
+            let condition = get_val(&rec, &["card condition", "condition", "card cond", "cond"]);
+            let raw_grade = get_val(&rec, &["grade", "psa grade", "grading"]);
+            let grade = match raw_grade.trim().to_lowercase().as_str() {
+                "" | "ungraded" | "raw" | "none" | "n/a" | "na" | "-" => String::new(),
+                _ => raw_grade,
+            };
             let qty: u32 = get_val(&rec, &["quantity", "qty", "count"])
                 .parse()
                 .unwrap_or(1)
@@ -1232,5 +1236,33 @@ impl StorageManager {
             ));
         }
         Ok(items)
+    }
+}
+
+#[cfg(test)]
+mod card_csv_tests {
+    use super::*;
+
+    #[test]
+    fn test_collectr_csv_preserves_card_condition_and_ignores_ungraded() {
+        let csv_data = concat!(
+            "Product Name,Set,Card Number,Rarity,Variance,Grade,Card Condition,Quantity,Market Price\n",
+            "Sample Dragon,Base Set,4/102,Holo Rare,Holofoil,Ungraded,Near Mint,2,$25.50\n",
+            "Sample Knight,Base Set,12/102,Rare,Normal,PSA 10,Near Mint,1,$120.00\n"
+        );
+        let tmp = std::env::temp_dir().join(format!("bb_test_cards_{}.csv", uuid::Uuid::new_v4()));
+        fs::write(&tmp, csv_data).expect("write temp csv");
+        let items = StorageManager::parse_trading_cards_csv(&tmp).expect("parse csv");
+        let _ = fs::remove_file(&tmp);
+
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].condition.as_deref(), Some("Near Mint"));
+        assert_eq!(items[0].grade, None);
+        assert!(!items[0].is_graded_card);
+        assert_eq!(items[0].quantity, 2);
+
+        assert_eq!(items[1].condition.as_deref(), Some("Near Mint"));
+        assert_eq!(items[1].grade.as_deref(), Some("PSA 10"));
+        assert!(items[1].is_graded_card);
     }
 }
