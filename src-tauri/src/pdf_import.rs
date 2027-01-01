@@ -135,6 +135,54 @@ fn normalize_year(raw_y: &str, default_year: i32, month: u32, spans_year_boundar
     }
 }
 
+fn detect_section_kind(line: &str) -> Option<bool> {
+    let lower = line.trim().to_ascii_lowercase();
+    if lower.is_empty() || lower.len() > 70 {
+        return None;
+    }
+    const CREDIT_HEADERS: &[&str] = &[
+        "deposits and other credits",
+        "deposits & other credits",
+        "deposits and credits",
+        "deposits & credits",
+        "deposits/credits",
+        "payments and credits",
+        "payments & credits",
+        "payments and other credits",
+        "electronic deposits",
+        "other credits",
+        "additions",
+    ];
+    if CREDIT_HEADERS.iter().any(|h| lower.contains(h))
+        || lower == "deposits"
+        || lower == "credits"
+        || lower == "payments"
+    {
+        return Some(true);
+    }
+    const DEBIT_HEADERS: &[&str] = &[
+        "withdrawals and other debits",
+        "withdrawals & other debits",
+        "withdrawals and debits",
+        "withdrawals & debits",
+        "checks and other debits",
+        "electronic withdrawals",
+        "other debits",
+        "purchases and adjustments",
+        "new charges",
+        "subtractions",
+    ];
+    if DEBIT_HEADERS.iter().any(|h| lower.contains(h))
+        || lower == "withdrawals"
+        || lower == "debits"
+        || lower == "purchases"
+        || lower == "checks"
+    {
+        return Some(false);
+    }
+    None
+}
+
 pub fn parse_statement_text(text: &str) -> PdfStatementResult {
     static RE_NUM_DATE: OnceLock<Regex> = OnceLock::new();
     static RE_MON_DATE: OnceLock<Regex> = OnceLock::new();
@@ -161,9 +209,17 @@ pub fn parse_statement_text(text: &str) -> PdfStatementResult {
     let (detected_year, spans_boundary) = detect_statement_year(text);
     let lines: Vec<&str> = text.lines().collect();
     let mut transactions: Vec<ParsedPdfTransaction> = Vec::new();
+    let mut in_credit_section = false;
 
     for raw_line in &lines {
         let line = raw_line.trim();
+        if line.len() < 4 {
+            continue;
+        }
+        if let Some(is_credit) = detect_section_kind(line) {
+            in_credit_section = is_credit;
+            continue;
+        }
         if line.len() < 8 {
             continue;
         }
@@ -221,9 +277,12 @@ pub fn parse_statement_text(text: &str) -> PdfStatementResult {
             matches[matches.len() - 1]
         };
 
-        let Some(amount) = parse_amount_token(amt_tok) else {
+        let Some(mut amount) = parse_amount_token(amt_tok) else {
             continue;
         };
+        if in_credit_section && amount > 0.0 {
+            amount = -amount.abs();
+        }
 
         let desc_raw = body[..amt_pos].trim();
         // Collapse repeated whitespace
@@ -349,5 +408,20 @@ Payment Due Date: 01/05/2027
         assert_eq!(res.transactions.len(), 2);
         assert_eq!(res.transactions[0].date, "2026-11-18");
         assert_eq!(res.transactions[1].date, "2026-12-01");
+    }
+
+    #[test]
+    fn test_credit_section_amounts_signed_negative() {
+        let sample = r#"
+Statement Period: 11/01/2026 - 11/30/2026
+Deposits and Other Credits
+11/15  EXAMPLE EMPLOYER PAYROLL  500.00
+Withdrawals and Other Debits
+11/18  EXAMPLE GROCERY STORE  45.25
+"#;
+        let res = parse_statement_text(sample);
+        assert_eq!(res.transactions.len(), 2);
+        assert_eq!(res.transactions[0].amount, -500.00);
+        assert_eq!(res.transactions[1].amount, 45.25);
     }
 }

@@ -1238,10 +1238,15 @@
     function parseCsvAmount(raw) {
         let s = String(raw || '').trim();
         const parenNeg = s.startsWith('(') && s.endsWith(')');
-        s = s.replace(/[$,()\s]/g, '');
+        const trailNeg = /-$/.test(s) || /\bCR$/i.test(s);
+        s = s.replace(/\bCR$/i, '').replace(/-$/, '').replace(/[$,()\s]/g, '');
         const n = parseFloat(s);
         if (isNaN(n)) return 0;
-        return parenNeg ? -Math.abs(n) : n;
+        return (parenNeg || trailNeg) ? -Math.abs(n) : n;
+    }
+
+    function isLikelyCreditOrDeposit(name) {
+        return /\b(payroll|direct\s+dep(?:osit)?|payment\s*-?\s*thank\s*you|autopay|online\s+payment|credit\s+memo|interest\s+paid|dividend)\b/i.test(String(name || ''));
     }
 
     window.openCsvImportModal = function () {
@@ -2074,12 +2079,13 @@
                     const y = parseInt(date.slice(0, 4), 10) + yearShift;
                     date = `${String(y).padStart(4, '0')}${date.slice(4)}`;
                 }
+                const desc = String(t.description || 'Imported Purchase').trim() || 'Imported Purchase';
                 return {
                     idx,
                     date,
-                    name: String(t.description || 'Imported Purchase').trim() || 'Imported Purchase',
+                    name: desc,
                     amount: Number(amt.toFixed(2)),
-                    skipped: skipCredits && amt <= 0
+                    skipped: skipCredits && (amt <= 0 || isLikelyCreditOrDeposit(desc))
                 };
             });
         }
@@ -2091,12 +2097,13 @@
         return csvImportState.rows.map((r, idx) => {
             let amt = parseCsvAmount(r[aIdx]);
             if (invert) amt = -amt;
+            const desc = String(r[mIdx] || 'Imported Purchase').trim() || 'Imported Purchase';
             return {
                 idx,
                 date: normalizeCsvDate(r[dIdx]),
-                name: String(r[mIdx] || 'Imported Purchase').trim() || 'Imported Purchase',
+                name: desc,
                 amount: Number(amt.toFixed(2)),
-                skipped: skipCredits && amt <= 0
+                skipped: skipCredits && (amt <= 0 || isLikelyCreditOrDeposit(desc))
             };
         });
     }
