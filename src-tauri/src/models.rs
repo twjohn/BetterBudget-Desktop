@@ -401,6 +401,15 @@ fn default_comp_id() -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CardPriceHistoryEntry {
+    #[serde(default, deserialize_with = "de_string_or_empty")]
+    pub date: String,
+    #[serde(default, deserialize_with = "de_decimal_or_zero")]
+    pub price: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PhysicalAssetItem {
     #[serde(default = "default_ast_id")]
     pub id: String,
@@ -448,6 +457,8 @@ pub struct PhysicalAssetItem {
     pub enable_serial_number: bool,
     #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default)]
+    pub price_history: Vec<CardPriceHistoryEntry>,
 }
 
 fn default_ast_id() -> String {
@@ -480,6 +491,7 @@ impl Default for PhysicalAssetItem {
             is_graded_card: false,
             enable_serial_number: false,
             tags: Vec::new(),
+            price_history: Vec::new(),
         }
     }
 }

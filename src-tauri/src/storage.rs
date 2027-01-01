@@ -1198,6 +1198,20 @@ impl StorageManager {
 
             if !name.is_empty() || total_val > Decimal::ZERO {
                 let is_graded = !grade.is_empty();
+                let unit_price = if market_price > Decimal::ZERO {
+                    market_price.round_dp(2)
+                } else {
+                    total_val.round_dp(2)
+                };
+                let today_str = chrono::Local::now().format("%Y-%m-%d").to_string();
+                let initial_history = if unit_price > Decimal::ZERO {
+                    vec![crate::models::CardPriceHistoryEntry {
+                        date: today_str,
+                        price: unit_price,
+                    }]
+                } else {
+                    Vec::new()
+                };
                 items.push(PhysicalAssetItem {
                     id: new_id("ast"),
                     name: if name.is_empty() {
@@ -1226,6 +1240,7 @@ impl StorageManager {
                     is_graded_card: is_graded,
                     enable_serial_number: false,
                     tags: Vec::new(),
+                    price_history: initial_history,
                 });
             }
         }
@@ -1260,6 +1275,8 @@ mod card_csv_tests {
         assert_eq!(items[0].grade, None);
         assert!(!items[0].is_graded_card);
         assert_eq!(items[0].quantity, 2);
+        assert_eq!(items[0].price_history.len(), 1);
+        assert_eq!(items[0].price_history[0].price, Decimal::new(2550, 2));
 
         assert_eq!(items[1].condition.as_deref(), Some("Near Mint"));
         assert_eq!(items[1].grade.as_deref(), Some("PSA 10"));

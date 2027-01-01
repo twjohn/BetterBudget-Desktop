@@ -1624,6 +1624,253 @@ function toggleAssetFeature(assetId, feature) {
     calculateAndUpdateUI();
 }
 
+function buildCardSparklineSvg(history) {
+    if (!Array.isArray(history) || history.length < 2) return '';
+    const pts = [...history]
+        .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))
+        .slice(-14)
+        .map(h => Number(h.price) || 0);
+    const min = Math.min(...pts);
+    const max = Math.max(...pts);
+    const span = max - min || 1;
+    const w = 52;
+    const h = 16;
+    const coords = pts.map((v, i) => {
+        const x = (i / (pts.length - 1)) * w;
+        const y = h - 2 - ((v - min) / span) * (h - 4);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(' ');
+    const up = pts[pts.length - 1] >= pts[0];
+    const stroke = up ? '#6BBF9B' : '#DF7A66';
+    return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="inline-block align-middle shrink-0" aria-hidden="true"><polyline fill="none" stroke="${stroke}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" points="${coords}" /></svg>`;
+}
+
+function recordCardPricePoint(asset, newPrice, dateStr) {
+    const price = Number((parseFloat(newPrice) || 0).toFixed(2));
+    if (price <= 0) return;
+    const today = dateStr || getTodayStr();
+    if (!Array.isArray(asset.priceHistory)) asset.priceHistory = [];
+    // If this card already had a tracked marketPrice before history existed, preserve it as the previous point
+    const prevPrice = Number((parseFloat(asset.marketPrice) || 0).toFixed(2));
+    if (asset.priceHistory.length === 0 && prevPrice > 0 && prevPrice !== price) {
+        const d = new Date();
+        d.setDate(d.getDate() - 1);
+        const yest = d.toISOString().slice(0, 10);
+        asset.priceHistory.push({ date: yest, price: prevPrice });
+    }
+    const existing = asset.priceHistory.find(h => h.date === today);
+    if (existing) {
+        existing.price = price;
+    } else {
+        asset.priceHistory.push({ date: today, price });
+    }
+    asset.priceHistory.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+}
+
+function findAssetByIdAny(assetId) {
+    if (typeof physicalAssetsData === 'undefined') return null;
+    for (const cat of physicalAssetsData) {
+        const direct = (cat.items || []).find(a => a.id === assetId);
+        if (direct) return direct;
+        for (const sub of (cat.subcategories || [])) {
+            const nested = (sub.items || []).find(a => a.id === assetId);
+            if (nested) return nested;
+        }
+    }
+    return null;
+}
+
+let cardHistoryChartInstance = null;
+
+function ensureCardPriceHistoryModalDom() {
+    let ov = document.getElementById('bb-card-hist-overlay');
+    if (ov) return ov;
+    ov = document.createElement('div');
+    ov.id = 'bb-card-hist-overlay';
+    ov.className = 'hidden fixed inset-0 z-[275] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4';
+    ov.innerHTML = `
+        <div class="bg-gray-800 border border-gray-700 rounded-lg shadow-2xl max-w-2xl w-full flex flex-col overflow-hidden" style="max-height: 88vh;">
+            <div class="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-gray-700/80 shrink-0">
+                <div class="min-w-0">
+                    <div class="text-[10px] uppercase tracking-[0.14em] text-emerald-400">Trading Card Price History</div>
+                    <h3 id="bb-card-hist-title" class="text-base font-semibold text-white truncate">Card Price History</h3>
+                    <div id="bb-card-hist-sub" class="text-[11px] font-mono text-gray-400"></div>
+                </div>
+                <button type="button" onclick="closeCardPriceHistoryModal()" class="text-gray-400 hover:text-white px-2 py-1 rounded hover:bg-gray-700/60 text-sm">✕</button>
+            </div>
+            <div class="p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
+                <div id="bb-card-hist-kpis" class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs"></div>
+                <div class="bg-gray-900/70 border border-gray-700/70 rounded-lg p-3 h-52 relative">
+                    <canvas id="bb-card-hist-canvas"></canvas>
+                </div>
+                <div class="flex flex-wrap items-center gap-2 bg-gray-900/60 border border-gray-700/70 rounded-lg p-2.5 text-xs">
+                    <span class="text-[10px] uppercase tracking-wider text-gray-400 font-semibold">Log Price:</span>
+                    <input type="date" id="bb-card-hist-add-date" class="bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs font-mono text-white">
+                    <div class="relative w-28">
+                        <span class="absolute left-2 top-1 text-gray-500 text-xs">$</span>
+                        <input type="number" step="0.01" id="bb-card-hist-add-price" placeholder="0.00" class="w-full bg-gray-800 border border-gray-700 rounded py-1 pl-5 pr-2 text-xs font-mono text-emerald-300">
+                    </div>
+                    <button type="button" onclick="addCardPriceHistoryEntry()" class="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">+ Add</button>
+                </div>
+                <div id="bb-card-hist-list" class="divide-y divide-gray-800 border border-gray-700/60 rounded-lg overflow-hidden"></div>
+            </div>
+        </div>
+    `;
+    ov.addEventListener('click', (e) => {
+        if (e.target === ov) window.closeCardPriceHistoryModal();
+    });
+    document.body.appendChild(ov);
+    return ov;
+}
+
+window.closeCardPriceHistoryModal = function () {
+    const ov = document.getElementById('bb-card-hist-overlay');
+    if (ov) ov.classList.add('hidden');
+};
+
+window.openCardPriceHistoryModal = function (assetId) {
+    const asset = findAssetByIdAny(assetId);
+    if (!asset) return;
+    if (!Array.isArray(asset.priceHistory)) asset.priceHistory = [];
+    if (asset.priceHistory.length === 0 && (parseFloat(asset.marketPrice) || 0) > 0) {
+        asset.priceHistory.push({ date: getTodayStr(), price: Number((parseFloat(asset.marketPrice) || 0).toFixed(2)) });
+    }
+    const ov = ensureCardPriceHistoryModalDom();
+    ov.dataset.assetId = assetId;
+    document.getElementById('bb-card-hist-title').textContent = asset.name || 'Trading Card';
+    const meta = [asset.cardSet, asset.cardNumber ? `#${asset.cardNumber}` : '', asset.condition || asset.grade].filter(Boolean).join(' · ');
+    document.getElementById('bb-card-hist-sub').textContent = `${meta ? meta + ' · ' : ''}${asset.priceHistory.length} price point${asset.priceHistory.length === 1 ? '' : 's'}`;
+    document.getElementById('bb-card-hist-add-date').value = getTodayStr();
+    document.getElementById('bb-card-hist-add-price').value = asset.marketPrice || '';
+    renderCardPriceHistoryModalContent(asset);
+    ov.classList.remove('hidden');
+};
+
+function renderCardPriceHistoryModalContent(asset) {
+    const sortedAsc = [...(asset.priceHistory || [])].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+    const sortedDesc = [...sortedAsc].reverse();
+    const kpiEl = document.getElementById('bb-card-hist-kpis');
+    const listEl = document.getElementById('bb-card-hist-list');
+    const prices = sortedAsc.map(x => Number(x.price) || 0);
+    const curPrice = prices.length ? prices[prices.length - 1] : (parseFloat(asset.marketPrice) || 0);
+    const firstPrice = prices.length ? prices[0] : curPrice;
+    const minPrice = prices.length ? Math.min(...prices) : curPrice;
+    const maxPrice = prices.length ? Math.max(...prices) : curPrice;
+    const diff = curPrice - firstPrice;
+    const pct = firstPrice > 0 ? (diff / firstPrice) * 100 : 0;
+    const diffClass = diff >= 0 ? 'text-emerald-400' : 'text-rose-400';
+    const sign = diff >= 0 ? '+' : '';
+
+    if (kpiEl) {
+        kpiEl.innerHTML = `
+            <div class="bg-gray-900/70 border border-gray-700/70 rounded px-3 py-2">
+                <div class="text-[9px] uppercase tracking-wider text-gray-400">Current Unit</div>
+                <div class="font-mono font-bold text-white mt-0.5">${formatCurrency(curPrice)}</div>
+            </div>
+            <div class="bg-gray-900/70 border border-gray-700/70 rounded px-3 py-2">
+                <div class="text-[9px] uppercase tracking-wider text-gray-400">All-Time Low</div>
+                <div class="font-mono font-semibold text-gray-200 mt-0.5">${formatCurrency(minPrice)}</div>
+            </div>
+            <div class="bg-gray-900/70 border border-gray-700/70 rounded px-3 py-2">
+                <div class="text-[9px] uppercase tracking-wider text-gray-400">All-Time High</div>
+                <div class="font-mono font-semibold text-gray-200 mt-0.5">${formatCurrency(maxPrice)}</div>
+            </div>
+            <div class="bg-gray-900/70 border border-gray-700/70 rounded px-3 py-2">
+                <div class="text-[9px] uppercase tracking-wider text-gray-400">Total Change</div>
+                <div class="font-mono font-bold ${diffClass} mt-0.5">${sign}${formatCurrency(diff)} (${sign}${pct.toFixed(1)}%)</div>
+            </div>
+        `;
+    }
+
+    const canvas = document.getElementById('bb-card-hist-canvas');
+    if (canvas && typeof Chart !== 'undefined') {
+        if (cardHistoryChartInstance) {
+            cardHistoryChartInstance.destroy();
+            cardHistoryChartInstance = null;
+        }
+        const up = diff >= 0;
+        const lineColor = up ? '#6BBF9B' : '#DF7A66';
+        cardHistoryChartInstance = new Chart(canvas.getContext('2d'), {
+            type: 'line',
+            data: {
+                labels: sortedAsc.map(x => x.date),
+                datasets: [{
+                    label: 'Unit Market Price',
+                    data: prices,
+                    borderColor: lineColor,
+                    backgroundColor: up ? 'rgba(107, 191, 155, 0.14)' : 'rgba(223, 122, 102, 0.14)',
+                    borderWidth: 2,
+                    pointRadius: 3.5,
+                    pointHoverRadius: 5,
+                    tension: 0.25,
+                    fill: true
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', axis: 'x', intersect: false },
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        callbacks: {
+                            label: (ctx) => ` ${formatCurrency(ctx.parsed.y)}`
+                        }
+                    }
+                },
+                scales: {
+                    x: { ticks: { color: '#9ca3af', font: { size: 10 } }, grid: { color: 'rgba(255,255,255,0.05)' } },
+                    y: { ticks: { color: '#9ca3af', font: { size: 10 }, callback: (v) => '$' + v }, grid: { color: 'rgba(255,255,255,0.06)' } }
+                }
+            }
+        });
+    }
+
+    if (listEl) {
+        if (sortedDesc.length === 0) {
+            listEl.innerHTML = `<div class="p-4 text-center text-xs text-gray-500">No price history logged yet.</div>`;
+        } else {
+            listEl.innerHTML = sortedDesc.map(h => `
+                <div class="flex items-center justify-between gap-2 px-3 py-2 bg-gray-900/40 text-xs">
+                    <span class="font-mono text-gray-300">${escapeHtml(h.date)}</span>
+                    <div class="flex items-center gap-2">
+                        <span class="font-mono font-semibold text-emerald-300">${formatCurrency(h.price)}</span>
+                        <button type="button" onclick="deleteCardPriceHistoryEntry('${asset.id}', '${escapeHtml(h.date)}')" class="text-gray-500 hover:text-rose-400 px-1" title="Remove entry">✕</button>
+                    </div>
+                </div>
+            `).join('');
+        }
+    }
+}
+
+window.addCardPriceHistoryEntry = function () {
+    const ov = document.getElementById('bb-card-hist-overlay');
+    const asset = ov ? findAssetByIdAny(ov.dataset.assetId) : null;
+    if (!asset) return;
+    const date = document.getElementById('bb-card-hist-add-date')?.value || getTodayStr();
+    const price = parseFloat(document.getElementById('bb-card-hist-add-price')?.value);
+    if (isNaN(price) || price < 0) return;
+    recordCardPricePoint(asset, price, date);
+    // Sync current marketPrice to latest entry
+    const latest = [...asset.priceHistory].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))[0];
+    if (latest) {
+        asset.marketPrice = latest.price;
+        asset.value = Number(((latest.price || 0) * (parseInt(asset.quantity, 10) || 1)).toFixed(2));
+    }
+    renderCardPriceHistoryModalContent(asset);
+    renderPhysicalAssets();
+    calculateAndUpdateUI();
+};
+
+window.deleteCardPriceHistoryEntry = function (assetId, dateStr) {
+    const asset = findAssetByIdAny(assetId);
+    if (!asset || !Array.isArray(asset.priceHistory)) return;
+    asset.priceHistory = asset.priceHistory.filter(h => h.date !== dateStr);
+    renderCardPriceHistoryModalContent(asset);
+    renderPhysicalAssets();
+    calculateAndUpdateUI();
+};
+
 function createAssetItemHtml(asset, isSubcategory = false, isTradingCard = false, isGradedCard = false, isComputersComponents = false, isGunsSubcategory = false) {
     const imgCount = asset.imageUrls ? asset.imageUrls.length : 0;
     const pdfCount = asset.imageUrls ? asset.imageUrls.filter(isPdfAttachmentUrl).length : 0;
@@ -1792,7 +2039,13 @@ function createAssetItemHtml(asset, isSubcategory = false, isTradingCard = false
                 ${conditionOrGradeHtml}
 
                 <div class="flex flex-col col-span-2 md:col-span-1">
-                    <span class="text-gray-500 mb-0.5">Mkt Price (Unit)</span>
+                    <span class="text-gray-500 mb-0.5 flex items-center justify-between gap-1">
+                        <span>Mkt Price (Unit)</span>
+                        <button type="button" onclick="openCardPriceHistoryModal('${asset.id}')" class="inline-flex items-center gap-1 text-[9px] font-mono text-emerald-400 hover:text-emerald-300 transition" title="View &amp; log card price history graph">
+                            ${buildCardSparklineSvg(asset.priceHistory)}
+                            <span class="underline decoration-dotted">Hist${Array.isArray(asset.priceHistory) && asset.priceHistory.length > 0 ? ` (${asset.priceHistory.length})` : ''}</span>
+                        </button>
+                    </span>
                     <div class="relative">
                         <span class="absolute left-1.5 top-0.5 text-gray-500">$</span>
                         <input type="number" step="0.01" value="${asset.marketPrice || 0}" oninput="updateTradingCardData('${asset.id}', 'marketPrice', this.value)" class="w-full bg-gray-800 border border-gray-700 focus:border-brand-500 rounded py-0.5 pl-4 pr-1 outline-none text-gray-300" placeholder="0">
@@ -2363,6 +2616,7 @@ async function importCollectrCSV(catId, subCatId, inputElem) {
                         }
 
                         if (matchedExistingItem) {
+                            recordCardPricePoint(matchedExistingItem, newItem.marketPrice || newItem.value || 0);
                             matchedExistingItem.quantity = newItem.quantity || 1;
                             matchedExistingItem.marketPrice = newItem.marketPrice || 0;
                             matchedExistingItem.value = newItem.value || 0;
@@ -2375,6 +2629,9 @@ async function importCollectrCSV(catId, subCatId, inputElem) {
                                 matchedExistingItem.isGradedCard = false;
                             }
                         } else {
+                            if (!Array.isArray(newItem.priceHistory) || newItem.priceHistory.length === 0) {
+                                recordCardPricePoint(newItem, newItem.marketPrice || newItem.value || 0);
+                            }
                             subCat.items.unshift(newItem);
                         }
                     });
